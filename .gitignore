@@ -1,0 +1,40 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+/secrets/
+
+# Dataset
+/data/
+/logs/
+*.log
+
+# Golang
+/bin/
+*.exe
+*.test
+coverage.out
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Spark
+spark-warehouse/
+metastore_db/
+derby.log
+
+# AI Agents
+.claude/settings.local.json
+
+# IDE
+.idea/
+.vscode/
+
+# Windows & WSL
+*:Zone.Identifier
+Thumbs.db
+.DS_Store

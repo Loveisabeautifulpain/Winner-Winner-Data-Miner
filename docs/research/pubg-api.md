@@ -1,0 +1,25 @@
+# PUBG API · Hợp đồng tích hợp
+
+Nguồn đối chiếu [Getting Started](https://documentation.pubg.com/en/getting-started.html), [Rate Limits](https://documentation.pubg.com/en/rate-limits.html) và [Telemetry](https://documentation.pubg.com/en/telemetry.html). Dùng API server-side tại `https://api.pubg.com/shards/{shard}`. Gửi `Accept: application/vnd.api+json` cho JSON:API.
+
+| GET | Xác thực và quota | Đầu ra dùng trong pilot |
+|---|---|---|
+| `/samples` | Bearer từ `PUBG_API_KEY`, tính quota | `data.relationships.matches.data[]` → ID, giữ shard của request và kiểm tra shard trong response nếu có |
+| `/matches/{matchId}` | Không cần gửi key, không tính quota key | Kiểm tra `data.id`, đọc `data.attributes`. Ghép `data.relationships.assets.data` với `included` theo type và ID để lấy `attributes.URL` |
+| URL telemetry lấy từ asset | Không gửi key. Không tính quota key | JSON array, hỗ trợ gzip. Không tự ghép URL từ ID |
+| `/players?filter[playerNames]=...` | Bearer, tính quota | Nhánh tra cứu sau pilot. Batch tối đa 10 người. Danh sách trận của player có giới hạn riêng |
+
+## Thời gian và thiên lệch mẫu
+
+Samples cập nhật theo platform mỗi 24 giờ. Bỏ filter để lấy mẫu mới nhất. Khi backfill, dùng `filter[createdAt-start]` theo UTC cách hiện tại tối thiểu 24 giờ, trong phạm vi lịch sử 14 ngày. Tài liệu mô tả khoảng 24 giờ **trước** mốc truyền vào. Ví dụ mốc 20/12 00:00 UTC ứng với khoảng từ 19/12 00:00 đến 20/12 00:00. Kiểm tra `createdAt` thật và dedup ở biên. Tần suất lấy mẫu không đồng đều. Không suy ra tổng số trận hay so sánh quy mô người chơi giữa platform. Lưu snapshot ID vì gọi lại có thể ra tập khác.
+
+## Ngân sách request
+
+Mặc định 10 RPM cho phát triển. **50 RPM là mức mong muốn trong trao đổi xin tăng quota, chưa xác minh được phê duyệt.** Với 1 lần gọi Samples trả đủ 100 ID mới, mỗi trận có 1 asset, cold run không retry cần 201 GET, chỉ 1 GET tính quota. Điều đó không bảo đảm tải xong trong một phút.
+
+- Một limiter trong tiến trình cho mọi endpoint dùng cùng key. Đọc `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` (Unix seconds). Không vượt mức cấu hình hoặc mức server báo. Khi remaining bằng 0 thì chờ reset. Nếu thiếu header, dùng giới hạn local 10 lần trong cửa sổ trượt 60 giây.
+- Worker pool mặc định 2, timeout mỗi lần thử 60 giây, tối đa 3 lần thử tính cả lần đầu. 429 tôn trọng Retry-After và reset hợp lệ, lấy thời điểm muộn hơn. Thiếu cả hai thì chờ 60 giây. 5xx hoặc lỗi mạng tạm thời dùng backoff 1 rồi 2 giây cộng jitter 0–500 ms. Cho phép hủy khi đang chờ.
+- 401/403 trên Samples dừng discovery và báo cấu hình. 404 trận ghi unavailable, tiếp tục trận khác. Asset thiếu hoặc nhiều URL không phân giải được thì báo riêng. Không retry vô hạn. Giữ giới hạn worker ngay cả với endpoint miễn quota.
+- Chỉ dùng HTTPS cho live, tách client có key và client tải file. Không chuyển Authorization khi redirect. Che URL có query và token trong lỗi. Giải nén đúng một lần. Giới hạn kích thước giải nén bằng cấu hình, ghi lỗi nếu vượt. Kiểm tra schema thật trong smoke test trước khi mở rộng.
+
+Nếu chạy nhiều replica cùng key, chuyển limiter sang cơ chế chia sẻ trước khi nhân bản collector.
