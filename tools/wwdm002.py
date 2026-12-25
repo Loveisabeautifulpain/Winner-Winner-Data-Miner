@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """WWDM TASK-002 • Python 3.10+, WSL2. Run from repo root: python3 ~/wwdm002.py run
-Commands: check, run, status, resume, apply. State: ~/.local/state/wwdm002/<repo-id>.
-Only apply writes files to the source repo. Local checkpoints live in private Git clones.
+Commands: check, run, status, resume, publish, apply. State: ~/.local/state/wwdm002/<repo-id>.
+run/resume publish automatically after APPROVE. publish reuses existing approval.
+Requires GitHub CLI authenticated for origin. Only apply edits your current working tree.
+Merge is manual. Run from the same repository root to reuse the original state.
 """
 import concurrent.futures as futures
 import fcntl, hashlib, json, os, re, shutil, signal, sqlite3, subprocess as sp
@@ -262,6 +264,7 @@ Tests: {proof}""")
             verdict(final,['APPROVE','FIX','RETEST'])
             require(can or not final.endswith('APPROVE'),'Kết luận trái với evidence. Xem '+k+'-lead.txt')
             save(k+'-lead',final)
+        require(can or not final.endswith('APPROVE'),'APPROVE thiếu bằng chứng kiểm thử.')
         print(final,flush=True)
         ensure(q,qsha)
         if final.endswith('APPROVE'):
@@ -270,14 +273,104 @@ Tests: {proof}""")
             git(ROOT,'apply','--check','-',inp=patch)
             (HOME/'TASK-002.patch').write_bytes(patch)
             save('approved',[new,qsha,hashlib.sha256(patch).hexdigest()])
-            log('APPROVE · patch sẵn sàng. Xem status rồi dùng apply nếu đồng ý.')
+            log('APPROVE · chuẩn bị tạo PR.')
             return
         prev,sha,feedback,mode=d,new,trim(final,7000),final.splitlines()[-1]
     raise RuntimeError('Đã hết 3 vòng sửa. Xem r4-lead.txt, cần quyết định của bạn.')
+TITLE = 'feat(TASK-002): collect PUBG match data and telemetry'
+
+def publish(base):
+    import tempfile
+    approved = get('approved')
+    require(base and approved, 'Chưa có APPROVE cho TASK-002. Dùng run hoặc resume.')
+    dev, qa, digest = approved
+    patch = (HOME/'TASK-002.patch').read_bytes()
+    require(hashlib.sha256(patch).hexdigest() == digest, 'Patch đã thay đổi')
+    require(shutil.which('gh'), 'Cần GitHub CLI (gh) trong WSL. Cài đặt rồi chạy gh auth login.')
+    env = {k:v for k,v in ENV.items() if not k.startswith('GIT_CONFIG_')}
+    env['GH_PROMPT_DISABLED'] = '1'
+
+    def call(*args, cwd=ROOT, data=None):
+        p = sp.run(args, cwd=cwd, env=env, input=data, capture_output=True, timeout=180)
+        error = p.stderr.decode(errors='replace').strip()
+        error = re.sub(r'https?://[^/\s]+@', 'https://***@', error)
+        require(not p.returncode, ' '.join(args[:2])+' · '+(error[-1200:] or 'Lệnh thất bại'))
+        return p.stdout.decode().strip()
+
+    urls = call('git','remote','get-url','--push','--all','origin').splitlines()
+    require(len(urls)==1, 'Cần đúng một URL push cho origin.')
+    match = re.fullmatch(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?', urls[0])
+    require(match, 'Cần origin GitHub.com dạng SSH hoặc HTTPS, không chứa token.')
+    repo = match[1]
+    branch = 'feature/task-002-'+digest[:10]
+    ref = 'refs/heads/'+branch
+    target = call('gh','repo','view',repo,'--json','defaultBranchRef','--jq','.defaultBranchRef.name')
+    require(target and target != branch, 'Không xác định được nhánh đích hợp lệ.')
+    dest = [repo, target, branch, base, digest]
+    require(get('destination') in (None,dest), 'Repo, nhánh đích hoặc patch khác lần publish trước.')
+    save('destination',dest)
+    log('GitHub',repo,branch,'→',target)
+
+    def existing():
+        rows = json.loads(call('gh','pr','list','--repo',repo,'--head',branch,
+                         '--state','all','--json','url,state,baseRefName,headRefOid,isCrossRepository'))
+        same = [r for r in rows if not r['isCrossRepository']]
+        if not same: return False
+        pr = same[0]
+        require(pr['baseRefName']==target and pr['headRefOid']==get('commit'),
+                'Đã có PR khác dùng nhánh này. '+pr['url'])
+        require(pr['state'] in ('OPEN','MERGED'), 'PR đã đóng. '+pr['url'])
+        log(pr['state'], save('pr',pr['url']))
+        return True
+
+    if existing(): return
+    require(not get('pr'), 'Đã ghi nhận PR trước đó. Kiểm tra '+str(get('pr')))
+    remote = call('git','ls-remote','--heads',urls[0],ref)
+    require(not remote or remote.split()[0]==get('commit'), 'Nhánh remote đã có thay đổi khác.')
+    # Do not publish unrelated local history or duplicate an already integrated patch.
+    target_ref = 'refs/heads/'+target
+    tip = call('git','ls-remote','--exit-code','--heads',urls[0],target_ref).split()[0]
+    call('git','fetch','--no-write-fetch-head','--no-tags','--no-recurse-submodules',urls[0],target_ref)
+    require(call('git','merge-base',base,tip)==base, 'Base đã duyệt không nằm trên nhánh đích.')
+    with tempfile.TemporaryDirectory(dir=HOME) as tmp:
+        tree = Path(tmp)/'candidate'
+        call('git','worktree','add','--detach',str(tree),base)
+        try:
+            call('git','apply','--index','-',cwd=tree,data=patch)
+            expected = call('git','write-tree',cwd=tree)
+            require(expected != call('git','rev-parse',base+'^{tree}'), 'Patch rỗng.')
+            sha = get('commit')
+            if not sha:
+                call('git','commit','-m',TITLE,cwd=tree)
+                sha = head(tree)
+            require(call('git','show','-s','--format=%T %P',sha)==expected+' '+base,
+                    'Commit không khớp patch đã duyệt.')
+            save('commit',sha)
+        finally:
+            call('git','worktree','remove','--force',str(tree))
+    # Check for an earlier manual merge, including a squash.
+    changed = git(ROOT,'diff','--name-only','-z',base,sha,raw=True).decode().rstrip('\0').split('\0')
+    require(git(ROOT,'diff','--name-only',tip,sha,'--',*changed), 'Nhánh đích đã có toàn bộ thay đổi.')
+    local = call('git','for-each-ref','--format=%(objectname)',ref)
+    if not local: call('git','branch',branch,sha)
+    else: require(local==sha, 'Nhánh local trùng tên có commit khác.')
+    log('Commit',sha)
+    if not remote:
+        call('git','-c','push.followTags=false','push','origin',sha+':'+ref)
+        log('Đã push',branch)
+    if existing(): return
+    body = ('TASK-002 adds sequential PUBG match discovery, telemetry collection and acceptance tests.\n\n'
+            'Controller verdict: APPROVE. Offline checks with synthetic fixtures only.\n\n'
+            f'Implementation: `{dev[:12]}` · QA: `{qa[:12]}` (local checkpoints).')
+    url = call('gh','pr','create','--repo',repo,'--base',target,'--head',branch,
+               '--title',TITLE,'--body',body)
+    require(url, 'Không nhận được URL PR. Chạy lại publish để kiểm tra.')
+    log('PR chờ bạn merge',save('pr',url.splitlines()[-1]))
+
 def main():
     global db
     op=sys.argv[1] if len(sys.argv)==2 else 'help'
-    if op not in ('check','run','resume','apply','status'):
+    if op not in ('check','run','resume','apply','publish','status'):
         print(__doc__); return
     require(git(ROOT,'rev-parse','--show-toplevel')==str(ROOT),'Chạy từ thư mục gốc repo')
     require(not HOME.is_relative_to(ROOT),'State phải ngoài repo')
@@ -291,6 +384,8 @@ def main():
     db.execute('CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,val TEXT)')
     base=get('base')
     if op=='status':
+        for key in ('destination','commit','pr'):
+            if get(key): print(key,get(key))
         print('Base:',base,'\nĐã xong:',[r[0] for r in db.execute('select key from state order by rowid')])
         if get('approved'):
             print('Implementation, QA, patch digest:',get('approved'))
@@ -300,6 +395,8 @@ def main():
             if get(f'r{i}-lead'):
                 print(get(f'r{i}-lead')); break
         return
+    if op=='publish' or (op in ('run','resume') and get('approved')):
+        return publish(base)
     if op=='apply':
         require(get('approved') and head(ROOT)==base and clean(ROOT),'Cần APPROVE và repo sạch tại base ban đầu.')
         patch=(HOME/'TASK-002.patch').read_bytes()
@@ -313,7 +410,6 @@ def main():
     if op in ('run','resume') and not base:
         base=head(ROOT)
     require(base and base==head(ROOT),'Cần chạy run lần đầu, hoặc quay lại đúng HEAD ban đầu.')
-    if get('approved'): log('Đã APPROVE. Dùng status hoặc apply.'); return
     if not get('baseline'):
         log('Kiểm tra TASK-001 trên bản sao sạch…')
         d=fresh(ROOT,base,'baseline')
@@ -323,6 +419,7 @@ def main():
         save('base',base)
         save('baseline',True)
     execute(base)
+    publish(base)
 if __name__=='__main__':
     try: main()
     except (Exception,KeyboardInterrupt) as e:
