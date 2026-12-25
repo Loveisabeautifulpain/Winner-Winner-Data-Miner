@@ -4,6 +4,7 @@ package discovery
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 const (
 	SourceSamplesFile = "samples_file"
 	SourceIDsFile     = "ids_file"
+	SourceSamplesAPI  = "samples_api"
 )
 
 // Record is one line of runs/{run_id}/ids.jsonl.
@@ -24,16 +26,17 @@ type Record struct {
 }
 
 // ValidateComponent reports whether value is safe to use as a single path
-// component: non-empty ASCII letters, digits, hyphens and underscores.
+// component: non-empty ASCII letters, digits, hyphens and underscores. The
+// error never quotes value, which could be a signed URL or a key.
 func ValidateComponent(name, value string) error {
 	if value == "" {
 		return fmt.Errorf("%s is empty", name)
 	}
-	for _, r := range value {
+	for i, r := range value {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
 		default:
-			return fmt.Errorf("%s %q contains unsafe character %q (allowed: A-Z a-z 0-9 - _)", name, value, r)
+			return fmt.Errorf("%s contains an unsafe character at byte %d (allowed: A-Z a-z 0-9 - _)", name, i+1)
 		}
 	}
 	return nil
@@ -42,7 +45,8 @@ func ValidateComponent(name, value string) error {
 // ParseSamples extracts match IDs, in order and with duplicates, from a
 // JSON:API Samples document. An empty matches array is valid; a missing or
 // null one is not. Field names are matched exactly, including case, and
-// unrelated fields are ignored.
+// unrelated fields are ignored. For valid JSON, errors name the field at fault
+// but never its value.
 func ParseSamples(raw []byte) ([]string, error) {
 	if !json.Valid(raw) {
 		// Unmarshal reports where the syntax error is.
@@ -53,7 +57,7 @@ func ParseSamples(raw []byte) ([]string, error) {
 	for _, name := range []string{"data", "relationships", "matches", "data"} {
 		path = strings.TrimPrefix(path+"."+name, ".")
 		var err error
-		if node, err = field(node, name); err != nil {
+		if node, err = Field(node, name); err != nil {
 			return nil, fmt.Errorf("invalid samples JSON: %s: %w", path, err)
 		}
 	}
@@ -76,24 +80,29 @@ func ParseSamples(raw []byte) ([]string, error) {
 	return ids, nil
 }
 
+// parseMatch never quotes response values in its errors: a live response could
+// echo the API key or a signed URL.
 func parseMatch(raw json.RawMessage) (string, error) {
-	typ, err := stringField(raw, "type")
+	typ, err := StringField(raw, "type")
 	if err != nil {
-		return "", err
+		return "", errors.New("type is missing or not a string")
 	}
 	if typ != "match" {
-		return "", fmt.Errorf("type is %q, want \"match\"", typ)
+		return "", errors.New("type is not \"match\"")
 	}
-	id, err := stringField(raw, "id")
+	id, err := StringField(raw, "id")
 	if err != nil {
-		return "", err
+		return "", errors.New("id is missing or not a string")
 	}
-	return id, ValidateComponent("match ID", id)
+	if ValidateComponent("match ID", id) != nil {
+		return "", errors.New("id is empty or contains an unsafe character (allowed: A-Z a-z 0-9 - _)")
+	}
+	return id, nil
 }
 
-// field returns the member of a JSON object whose name is exactly name.
+// Field returns the member of a JSON object whose name is exactly name.
 // Decoding into a struct would also accept names that differ only in case.
-func field(object json.RawMessage, name string) (json.RawMessage, error) {
+func Field(object json.RawMessage, name string) (json.RawMessage, error) {
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(object, &members); err != nil {
 		return nil, err
@@ -105,8 +114,9 @@ func field(object json.RawMessage, name string) (json.RawMessage, error) {
 	return value, nil
 }
 
-func stringField(object json.RawMessage, name string) (string, error) {
-	raw, err := field(object, name)
+// StringField is Field for a string member. A JSON null reads as "".
+func StringField(object json.RawMessage, name string) (string, error) {
+	raw, err := Field(object, name)
 	if err != nil {
 		return "", err
 	}
@@ -132,6 +142,61 @@ func ParseIDs(raw []byte) ([]string, error) {
 		ids = append(ids, id)
 	}
 	return ids, nil
+}
+
+// ParseSnapshot reads the ids.jsonl format written by WriteSnapshot, in order
+// and with duplicates. Blank lines are skipped; any other bad line fails the
+// whole snapshot. Errors name the line and field at fault but never the value.
+func ParseSnapshot(raw []byte) ([]Record, error) {
+	var records []Record
+	for i, line := range strings.Split(string(raw), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		record, err := parseRecord(json.RawMessage(line))
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", i+1, err)
+		}
+		records = append(records, record)
+	}
+	return records, nil
+}
+
+func parseRecord(line json.RawMessage) (Record, error) {
+	if !json.Valid(line) {
+		return Record{}, errors.New("invalid JSON")
+	}
+	var r Record
+	var discoveredAt string
+	for _, f := range []struct {
+		name string
+		dst  *string
+	}{
+		{"shard", &r.Shard},
+		{"match_id", &r.MatchID},
+		{"source", &r.Source},
+		{"discovered_at", &discoveredAt},
+	} {
+		var err error
+		if *f.dst, err = StringField(line, f.name); err != nil {
+			return Record{}, fmt.Errorf("%s is missing or not a string", f.name)
+		}
+	}
+	if err := ValidateComponent("shard", r.Shard); err != nil {
+		return Record{}, err
+	}
+	if err := ValidateComponent("match_id", r.MatchID); err != nil {
+		return Record{}, err
+	}
+	if r.Source == "" {
+		return Record{}, errors.New("source is empty")
+	}
+	at, err := time.Parse(time.RFC3339, discoveredAt)
+	if err != nil {
+		return Record{}, errors.New("discovered_at is not an RFC 3339 time") // err quotes the value
+	}
+	r.DiscoveredAt = at.UTC()
+	return r, nil
 }
 
 // BuildRecords keeps the first occurrence of each ID and stamps every record
