@@ -10,6 +10,8 @@
 /data/
 /logs/
 *.log
+*.tmp
+.tmp-*/
 
 # Golang
 /bin/

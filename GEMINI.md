@@ -1,4 +1,4 @@
-# Gemini · Independent QA
+# Antigravity · Independent QA
 
 Read [AGENTS.md](AGENTS.md), assigned ACs, [test strategy](docs/testing/test-strategy.md) and relevant [fixtures](docs/testing/fixtures.md). Write expected outcomes before examining the implementation. Never use the code under test to generate expected labels.
 
