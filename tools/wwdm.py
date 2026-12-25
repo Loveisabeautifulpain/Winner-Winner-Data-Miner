@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""python3 tools/wwdm.py {002,003,004} {check,run,status,resume,apply}
+"""python3 tools/wwdm.py {002,003,004} {check,run,status,resume,apply,audit}
 002/003: offline development. 004: Docker pilot (default steam). run/resume use live
 PUBG API for 004 only. Set PUBG_API_KEY in .env or the shell. check never calls PUBG.
 Only apply changes your checkout. No stage/commit/branch change in your repo.
 State is per repository and task. Legacy scripts and states are untouched.
+004 audit: remeasure completed pilot offline on a temporary copy (no agents).
+004 resume --report-only: require saved audit and pilot, never call PUBG.
 """
 import argparse, tempfile, random, statistics, math
 from collections import Counter
@@ -468,6 +470,182 @@ def pilot(img,base):
         limitations='No HTTP instrumentation. GET counts and RPM unavailable. attempts from collector. Times cover completed collect batches only, excluding discovery and interrupted runs. Squad proxy requires timestamp, distinct teams, positive damage and victim x/y, not proof of rule accuracy.')
     return save('evidence',evidence)
 
+# Built only in a temporary clone at the collection SHA. No HTTP request can leave
+# this transport, even if a pair unexpectedly needs repair.
+OFFLINE_PROBE = r"""
+package main
+
+import (
+    "context"
+    "encoding/json"
+    "errors"
+    "net/http"
+    "os"
+    "strconv"
+    "sync/atomic"
+
+    "github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/collector"
+    "github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/discovery"
+)
+
+type counter struct { gets, other atomic.Int64 }
+func (c *counter) RoundTrip(req *http.Request) (*http.Response, error) {
+    if req.Method == http.MethodGet { c.gets.Add(1) } else { c.other.Add(1) }
+    return nil, errors.New("offline audit")
+}
+
+func main() {
+    root := os.Args[1]
+    workers, err := strconv.Atoi(os.Args[2])
+    if err != nil || workers < 1 { os.Exit(2) }
+    data, err := os.ReadFile(root+"/snapshot.jsonl")
+    if err != nil { os.Exit(2) }
+    records, err := discovery.ParseSnapshot(data)
+    if err != nil { os.Exit(2) }
+    c := new(counter)
+    report, err := collector.Run(context.Background(), records, root, "audit",
+        collector.Options{Workers: workers, Transport: c})
+    json.NewEncoder(os.Stdout).Encode(map[string]any{
+        "gets": c.gets.Load(), "other_http": c.other.Load(),
+        "skipped": report.Summary.Skipped, "ok": err == nil,
+    })
+}
+"""
+
+
+def valid_time(value):
+    if not isinstance(value, str):
+        return False
+    # Python 3.10 accepts only three or six fractional digits. Normalize a
+    # temporary copy for validation only, never change stored event times.
+    if '.' in value:
+        value = re.sub(r'\.(\d+)(?=Z$|[+-]\d\d:\d\d$)',
+                       lambda m: '.' + m[1][:6].ljust(6, '0'), value)
+    try:
+        return datetime.fromisoformat(value.removesuffix('Z') + ('+00:00' if value.endswith('Z') else '')).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def count_fields(events, totals, squad):
+    hits = missing = unknown = 0
+    def number(x):
+        return type(x) in (float, int) and math.isfinite(x)
+
+    for e in events:
+        if not isinstance(e, dict):
+            e = {}
+        kind = e.get('_T')
+        if not isinstance(kind, str) or not re.fullmatch('Log[A-Za-z0-9]{1,64}', kind):
+            kind = 'other'
+        counts = totals.setdefault(kind, Counter())
+        counts['n'] += 1
+        timed = valid_time(e.get('_D'))
+        counts['timestamp'] += timed
+        teams = {}
+        victim_xy = False
+        for role in ('attacker', 'victim', 'character', 'killer', 'reviver', 'finisher', 'dBNOMaker'):
+            if role not in e and not (kind == 'LogPlayerTakeDamage' and role in ('attacker','victim')):
+                continue
+            actor = e.get(role)
+            actor = actor if isinstance(actor, dict) else {}
+            team = actor.get('teamId')
+            loc = actor.get('location')
+            xy = isinstance(loc, dict) and number(loc.get('x')) and number(loc.get('y'))
+            if type(team) is int:
+                teams[role] = team
+            counts[role+'_team'] += role in teams
+            counts[role+'_xy'] += xy
+            if role == 'victim':
+                victim_xy = xy
+        if kind != 'LogPlayerTakeDamage' or not number(e.get('damage')) or e['damage'] <= 0:
+            continue
+        if 'attacker' not in teams or 'victim' not in teams:
+            unknown += 1
+            squad['unknown_team_without_attacker'] += e.get('attacker') is None
+        elif teams['attacker'] != teams['victim']:
+            hits += 1
+            missing += not (timed and victim_xy)
+    squad['matches'] += 1
+    squad['positive_damage_unknown_team'] += unknown
+    squad['opposing_hits'] += hits
+    squad['hits_missing_time_or_victim_xy'] += missing
+    squad['no_opposing_hits'] += not hits
+    squad['all_hits_timed_located'] += hits > 0 and missing == 0
+    squad['also_no_unknown_team'] += hits > 0 and missing == 0 and unknown == 0
+
+
+def audit_pilot(base, evidence):
+    require(evidence and evidence['commit'] == base and evidence['shard'] == config.shard
+            and evidence['workers'] == config.workers, 'Thiếu evidence hoặc sai baseline pilot.')
+    root = Path(get('pilot-dir'))
+    require(root.resolve() == Path(config.pilot_dir)/get('utc') and not root.resolve().is_relative_to(ROOT),
+            'Sai data root pilot.')
+    label, _, summary_hash, results_hash = get('rerun')
+    prior = root/'runs'/label
+    require(digest(prior/'summary.json') == summary_hash and digest(prior/'results.jsonl') == results_hash,
+            'Checkpoint rerun đã thay đổi.')
+    totals, modes = {}, {}
+    with tempfile.TemporaryDirectory() as tmp:
+        data = Path(tmp)/'data'
+        data.mkdir()
+        snapshot = data/'snapshot.jsonl'
+        shutil.copyfile(root/(label+'.jsonl'), snapshot)
+        ids = [r['match_id'] for r in rows(snapshot) if r['shard'] == config.shard]
+        require(len(ids) == len(set(ids)) == len(rows(snapshot)) == evidence['verified'] > 0
+                and ids == sorted(r['match_id'] for r in rows(prior/'results.jsonl'))
+                and all(re.fullmatch('[A-Za-z0-9_-]+', x) for x in ids), 'Snapshot rerun không khớp.')
+        hashes = {}
+        for sub in ('matches','telemetry','manifests'):
+            folder = Path('bronze')/sub/config.shard
+            (data/folder).mkdir(parents=True)
+            for mid in ids:
+                rel = folder/(mid+'.json')
+                require((root/rel).resolve() == root/rel, 'Symlink trong Bronze.')
+                shutil.copyfile(root/rel, data/rel)
+                hashes[rel] = digest(data/rel)
+        src = Path(tmp)/'src'
+        clone(ROOT, src, base)
+        (src/'audit_probe.go').write_text(OFFLINE_PROBE)
+        rc, out = offline(src, ['go','run','-buildvcs=false','audit_probe.go',str(data),str(config.workers)])
+        require(rc == 0, 'Không chạy được probe Go offline. Kiểm tra PATH và unshare.')
+        probe = json.loads(out)
+        require(probe['ok'] and probe['gets'] == probe['other_http'] == 0 and probe['skipped'] == len(ids),
+                'Rerun offline không đạt. GET='+str(probe['gets']))
+        log('HTTP probe offline', probe)
+        for i, mid in enumerate(ids, 1):
+            bronze = data/'bronze'
+            def file(sub):
+                return bronze/sub/config.shard/(mid+'.json')
+            manifest = read(file('manifests'))
+            require(manifest['match_id'] == mid and manifest['shard'] == config.shard
+                    and manifest['status'] == 'complete'
+                    and digest(file('matches')) == manifest['match_sha256']
+                    and digest(file('telemetry')) == manifest['telemetry_sha256'], 'Sai checksum Bronze.')
+            mode = read(file('matches'))['data']['attributes'].get('gameMode')
+            mode = mode if mode in ('squad','squad-fpp') else 'other'
+            count_fields(read(file('telemetry')), totals, modes.setdefault(mode, Counter()))
+            if i % 10 == 0:
+                log('Coverage', i, '/', len(ids))
+        require(all(digest(data/p) == h == digest(root/p) for p,h in hashes.items()), 'Bronze thay đổi.')
+        require(sum(c['n'] for c in totals.values()) == evidence['events'], 'Sai tổng event.')
+    coverage = {}
+    for kind, counts in sorted(totals.items()):
+        n = counts.pop('n')
+        coverage[kind] = dict(n=n, fields={k:[v,round(100*v/n,4)] for k,v in counts.items()})
+    return dict(offline_probe=probe, checksums_unchanged=True, modes=modes, coverage=coverage,
+        method='Separate offline replay of saved rerun snapshot on copied Bronze at collection SHA. '
+        'Injected blocking HTTP RoundTripper counts GET calls, network namespace isolated. '
+        'Each field=[count,percent] of all n events of that type. Timestamp parses with timezone, '
+        'teamId integer, xy finite. Role fields measured when applicable. '
+        'Per mode: opposing hits are positive damage between known distinct teams. '
+        'all_hits_timed_located counts matches with hits and no missing timestamp or victim xy on those hits. '
+        'also_no_unknown_team additionally excludes any positive damage with unknown team (including environmental). '
+        'unknown_team_without_attacker is the subset with null/absent attacker, not necessarily corrupt data. '
+        'Report both fractions over all squad and squad-fpp matches, including no-hit matches. '
+        'These are completeness diagnostics, not a new acceptance threshold or proof of rule accuracy.')
+
+
 def preflight():
     for tool in ['git','claude','codex','agy','go','gofmt','unshare']+(['docker'] if TASK=='004' else []):
         require(shutil.which(tool),'Thiếu '+tool+' trong WSL PATH')
@@ -522,7 +700,9 @@ def execute(base,pairs=(),evidence=None):
                     prompt="""Claude Code. Read CLAUDE.md. Only write reports/pilot.md in Vietnamese.
 The controller ran the approved collector. Reconcile AC1–4 including sample and batch sizes,
 event count, bytes, retries, performance, squad proxy fraction, decision with rationale,
-uncertainties and unavailable metrics. Do not claim direct GET measurement or a full rule test.
+uncertainties and unavailable metrics. Only offline_audit measures GET on a separate isolated replay, never on the original live run.
+Use offline_audit if present for AC3. Report field coverage by event type and role with denominators,
+including squad completeness diagnostics. Do not claim a full rule test or invent thresholds.
 No raw data, links, keys or local paths. No code changes. End READY.
 Controller measurements follow.\n"""+facts+'\nPrior feedback:\n'
                 else:prompt=DEV2 if TASK=='002' else DEV3
@@ -610,9 +790,13 @@ Controller evidence: {proof}""")
 
 def patch_path():return HOME/f'TASK-{TASK}.patch'
 
-def dispatch(op):
+def dispatch(op, report_only=False):
     global config
     base=get('base');approved=get('approved')
+    if report_only:
+        require(TASK == '004' and op == 'resume' and base and get('baseline')
+                and get('evidence') and get('offline-audit'),
+                'Cần checkpoint pilot hoàn tất và 004 audit trước khi tiếp tục báo cáo.')
     if base and op != 'check':
         # Legacy runs used fixed defaults and stored replay inputs separately.
         saved = get('settings')
@@ -621,8 +805,19 @@ def dispatch(op):
         config = Settings.read(os.environ)
     if TASK == '004' and op in ('check', 'run', 'resume'):
         require(not Path(config.pilot_dir).is_relative_to(ROOT), 'WWDM_PILOT_DIR phải ngoài repo.')
+    if op == 'audit':
+        require(TASK == '004' and base and get('evidence') and not approved, 'Cần pilot 004 đã thu thập, chưa duyệt.')
+        require(head(ROOT) == base and clean(ROOT) and get('branch') == git(ROOT,'branch','--show-current'),
+                'Sai branch, HEAD hoặc working tree.')
+        audit = audit_pilot(base, get('evidence'))
+        save('offline-audit', audit)
+        log('Đã lưu số liệu offline.', audit['modes'])
+        return
     if op=='status':
         print('HEAD ban đầu',base,'· branch',get('branch'))
+        audit = get('offline-audit')
+        if audit:
+            print('Offline audit', audit['offline_probe'], '· event types', len(audit['coverage']))
         for key in ['phase','pilot-dir','evidence','replay-proof','approved','applied','error']:
             if get(key):print(key,get(key))
         for i in range(1,config.max_rounds+1):
@@ -677,6 +872,7 @@ def dispatch(op):
         save('baseline',True)
     if TASK=='004':
         if not evidence:
+            require(not report_only, 'Thiếu evidence. Không chạy live trong chế độ chỉ báo cáo.')
             save('phase','PILOT')
             require(get('discovery') or os.getenv('PUBG_API_KEY','').strip(),'Đặt PUBG_API_KEY trong .env hoặc shell rồi resume.')
             call('docker','info','--format','{{.ServerVersion}}')
@@ -687,6 +883,9 @@ def dispatch(op):
                     require(build(d)==img,'Image thay đổi. Kiểm tra lại Docker image gốc.')
             evidence=pilot(img,base)
         else:log('Dùng lại số liệu pilot. Không gọi PUBG.')
+        audit = get('offline-audit')
+        if audit:
+            evidence = dict(evidence, offline_audit=audit)
     require(head(ROOT)==base and clean(ROOT),'Repo thay đổi trong quá trình kiểm tra.')
     save('phase','AGENTS')
     execute(base,pairs,evidence)
@@ -696,12 +895,16 @@ def main():
     global TASK,HOME,QA,db
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('task',choices=['002','003','004'])
-    parser.add_argument('command',choices=['check','run','status','resume','apply'])
+    parser.add_argument('command',choices=['check','run','status','resume','apply','audit'])
+    parser.add_argument('--report-only', action='store_true',
+                        help='004 resume: chỉ chạy vòng báo cáo từ evidence và audit đã lưu')
     args=parser.parse_args()
+    if args.report_only and (args.task, args.command) != ('004', 'resume'):
+        parser.error('--report-only chỉ dùng với 004 resume')
     TASK=args.task
     QA='reports/pilot.md' if TASK=='004' else f'tests/acceptance/task{TASK}_test.go'
     require(git(ROOT,'rev-parse','--show-toplevel')==str(ROOT),'Chạy từ root repo.')
-    if args.command in ('check', 'run', 'resume'):
+    if args.command in ('check', 'run', 'resume') and not args.report_only:
         load_dotenv(ROOT / '.env')
     HOME=Path.home()/'.local/state/wwdm'/hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:12]/TASK
     require(not HOME.is_relative_to(ROOT),'State phải ngoài repo.')
@@ -714,7 +917,7 @@ def main():
         db.execute('CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,val TEXT)')
         try:
             if args.command in ('run','resume'):save('error',None)
-            dispatch(args.command)
+            dispatch(args.command, args.report_only)
         except (Exception,KeyboardInterrupt) as e:
             if args.command in ('run','resume'):save('error',safe_error(e))
             raise
