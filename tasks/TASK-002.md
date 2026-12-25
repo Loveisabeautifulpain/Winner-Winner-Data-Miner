@@ -12,11 +12,11 @@ Claude thêm internal/pubg và mở rộng cmd/collector. Cho discover nhận --
 
 ## Acceptance criteria
 
-- [ ] AC1 · Mock xác nhận URL, Accept, auth riêng Samples và optional UTC filter. Chế độ snapshot không yêu cầu key.
-- [ ] AC2 · Fixture chứa asset đánh lạc hướng vẫn chọn a1. Sai ID, thiếu asset và response lỗi có reason riêng.
-- [ ] AC3 · Đọc được gzip và JSON thường, từ chối body cụt, mảng rỗng, vượt giới hạn cấu hình. Hai file hợp lệ đúng path và byte sau giải nén.
-- [ ] AC4 · Không lộ token trong redirect, log hoặc kết quả. Không gọi host thật trong test.
+- [x] AC1 · Mock xác nhận URL, Accept, auth riêng Samples và optional UTC filter. Chế độ snapshot không yêu cầu key.
+- [x] AC2 · Fixture chứa asset đánh lạc hướng vẫn chọn a1. Sai ID, thiếu asset và response lỗi có reason riêng.
+- [x] AC3 · Đọc được gzip và JSON thường, từ chối body cụt, mảng rỗng, vượt giới hạn cấu hình. Hai file hợp lệ đúng path và byte sau giải nén.
+- [x] AC4 · Không lộ token trong redirect, log hoặc kết quả. Không gọi host thật trong test.
 
 ## Bàn giao
 
-Dùng [mẫu PR](../docs/workflow/handoff.md). Gemini đối chiếu [chiến lược test](../docs/testing/test-strategy.md) và ChatGPT/Codex review cùng phiên bản.
+Dùng [mẫu PR](../docs/workflow/handoff.md). Antigravity đối chiếu [chiến lược test](../docs/testing/test-strategy.md) và Codex review cùng phiên bản.

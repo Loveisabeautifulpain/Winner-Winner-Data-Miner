@@ -1,4 +1,4 @@
-# Nhật ký quyết định · 24/12/2026
+# Nhật ký quyết định · 25/12/2026
 
 | ADR | Trạng thái | Lựa chọn và hệ quả | Khi nào xem lại |
 |---|---|---|---|
@@ -9,7 +9,7 @@
 | 005 | Đề xuất | Rule tất định có version, so với baseline thời gian. Hoãn ML và CEP engine | Có đủ nhãn và biết rule sai ở đâu |
 | 006 | Chưa chọn | Spark SQL trên Parquet cho batch. ClickHouse nếu cần truy vấn tương tác. Athena chỉ xét nếu đã dùng AWS | Sau benchmark và xác nhận ngân sách |
 | 007 | Chưa chọn | Dashboard đọc API truy vấn Gold. Redis, queue và distributed limiter phục vụ tra cứu theo yêu cầu khi phát sinh | Có traffic thật, nhiều worker hoặc nhiều request trùng |
-| 008 | Đề xuất | Git, PR và bàn giao bằng Markdown. Chưa cài bot tự điều phối | Workflow tay ổn định và có quyền CLI từng agent |
+| 008 | Đang áp dụng · 25/12/2026 | Theo [quy ước dự án](../../AGENTS.md), dùng [`tools/wwdm.py`](../../README.md#tự-động-hóa) để điều phối agent, chạy test và lưu checkpoint. Mở rộng controller chung cho các task sau. Codex tổng hợp kết quả. Chủ dự án quyết định nghiệm thu và quản lý Git trên repo chính. | Khi thay đổi quyền của agent hoặc cách áp dụng patch |
 
 ## Quy tắc thay đổi
 

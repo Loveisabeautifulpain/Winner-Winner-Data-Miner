@@ -1,29 +1,138 @@
 # Winner Winner Data Miner
 
-**PUBG Tactical Analytics · Big Data · Phase 0 · 24/12/2026**
+**PUBG Tactical Analytics · Big Data · Phase 1 · 25/12/2026**
 
 Khi hai đội đang đấu súng, đội thứ ba gây sát thương vào một bên sau bao lâu? Tình huống này xuất hiện ở những giai đoạn nào của trận? Dự án dùng telemetry sau trận để trả lời bằng thống kê nhiều trận và cho phép người xem lần về từng sự kiện gốc.
 
-Đây là bộ đặc tả cho repo. Chưa có code, dữ liệu thật hay kết quả thử nghiệm. Các prompt dưới đây dùng khi bạn mở từng agent có quyền đọc repo.
+Repo gồm bộ đặc tả, collector viết bằng Go và controller điều phối agent. Dữ liệu thật không nằm trong Git.
+
+## Trạng thái dự án
+
+Đối chiếu với mã nguồn trên `main` ngày 25/12/2026:
+
+| Phần | Hiện trạng |
+|---|---|
+| TASK-001 · CLI và snapshot | Đã merge. `discover` từ file Samples hoặc danh sách ID |
+| TASK-002 · API và telemetry | Đã merge. `discover --live` và `collect` |
+| TASK-003 · Phục hồi và giới hạn tải | Đã merge. Worker, quota, retry, ghi atomic, chạy lại không tải trùng, Dockerfile và replay offline |
+| TASK-004 · Pilot thật | Controller đã có. Chưa có `reports/pilot.md`, nên chưa có kết quả pilot để công bố |
+| TASK-005–008 · Silver, Third-party, đánh giá nhãn, Spark | Chưa có code |
+
+Bảng này mô tả mã nguồn, không thay cho kết luận nghiệm thu. Lead cập nhật nghiệm thu tại [backlog](tasks/README.md).
 
 ## Khởi động
 
-1. Giải nén vào thư mục tạm. Chép **nội dung** vào root của repo. Nếu đã có README hoặc hướng dẫn agent, hợp nhất các mục liên quan và giữ quy ước hiện có. Commit tài liệu trước khi giao việc.
-2. Đọc [quyết định kiến trúc](docs/architecture/decisions.md). Bản nháp dùng Go và ổ đĩa local cho pilot. Giao TASK-001 theo baseline này nếu phù hợp. Có thể đổi lựa chọn tại đây trước khi giao.
-3. Mở Claude Code tại root và dùng prompt bên dưới. Gemini có thể soạn test độc lập song song. Đưa cùng một commit cho Gemini chạy test và ChatGPT/Codex review.
+1. Đọc [quyết định kiến trúc](docs/architecture/decisions.md) và [hướng dẫn collector](services/collector.md).
+2. Tạo branch cho task, commit mọi thay đổi rồi chạy `python3 tools/wwdm.py 004 check`.
+3. Dùng controller theo mục [Tự động hóa](#tự-động-hóa). Các prompt bên dưới chỉ dùng khi cần giao việc thủ công, thay `TASK-NNN` bằng task được giao. Đưa cùng một commit cho Antigravity chạy test và Codex review.
 4. Theo dõi [backlog](tasks/README.md). Dùng [mẫu bàn giao](docs/workflow/handoff.md) trong PR. Chỉ chạy live khi có key trong môi trường riêng và người phụ trách yêu cầu chạy.
 
 ### Claude Code
 
-> Đọc AGENTS.md, CLAUDE.md và tasks/TASK-001.md cùng các tài liệu task dẫn chiếu. Triển khai TASK-001 theo baseline Phase 0 bằng fixture offline. Không research lại, không gọi API thật, không làm task tiếp theo. Trả diff, lệnh kiểm tra, kết quả và phần chưa xác minh.
+> Đọc AGENTS.md, CLAUDE.md và tasks/TASK-NNN.md cùng các tài liệu task dẫn chiếu. Triển khai TASK-NNN bằng fixture offline. Không research lại, không gọi API thật, không làm task tiếp theo. Trả diff, lệnh kiểm tra, kết quả và phần chưa xác minh.
 
-### Gemini
+### Antigravity
 
-> Đọc AGENTS.md, GEMINI.md, tasks/TASK-001.md và chiến lược test. Soạn fixture đối chứng từ đặc tả trước khi xem implementation. Khi có commit, chạy test trên đúng SHA đó. Ghi rõ PASS, FAIL hoặc NOT RUN cho mỗi tiêu chí và cách tái hiện. Không sửa production code.
+> Đọc AGENTS.md, GEMINI.md, tasks/TASK-NNN.md và chiến lược test. Soạn fixture đối chứng từ đặc tả trước khi xem implementation. Khi có commit, chạy test trên đúng SHA đó. Ghi rõ PASS, FAIL hoặc NOT RUN cho mỗi tiêu chí và cách tái hiện. Không sửa production code.
 
-### ChatGPT / Codex
+### Codex
 
-> Đọc AGENTS.md và docs/workflow/review.md. Review TASK-001 theo diff từ base đến head SHA và báo cáo QA cùng SHA. Đối chiếu từng AC, chỉ ra lỗi kèm vị trí, tác động và test tái hiện. Tổng hợp một danh sách sửa cho Claude. Tách phần chưa có bằng chứng.
+> Đọc AGENTS.md và docs/workflow/review.md. Review TASK-NNN theo diff từ base đến head SHA và báo cáo QA cùng SHA. Đối chiếu từng AC, chỉ ra lỗi kèm vị trí, tác động và test tái hiện. Tổng hợp một danh sách sửa cho Claude. Tách phần chưa có bằng chứng.
+
+## Tự động hóa
+
+`tools/wwdm.py` là **điểm vào tự động hóa chính thức duy nhất**. Chạy từ root của repo:
+
+```sh
+python3 tools/wwdm.py 004 check
+python3 tools/wwdm.py 004 run
+python3 tools/wwdm.py 004 status
+python3 tools/wwdm.py 004 resume
+python3 tools/wwdm.py 004 apply
+```
+
+Cú pháp chung là `python3 tools/wwdm.py {002,003,004} {check,run,status,resume,apply}`.
+
+| Lệnh | Tác dụng |
+|---|---|
+| `check` | Kiểm tra công cụ, repo và baseline trên bản clone tạm. Không gọi PUBG, không gọi agent làm việc |
+| `run` | Ghi lại HEAD và branch ban đầu, chạy baseline rồi vòng agent. Với 004, bước pilot **gọi PUBG API thật**. Nếu đã có checkpoint thì chạy tiếp |
+| `status` | In tiến độ, lỗi gần nhất, kết luận của lead và thống kê patch. Dùng được khi controller đang chạy |
+| `resume` | Chạy tiếp từ checkpoint, cần đã có `run`. Với 004, vẫn gọi PUBG nếu pilot chưa xong |
+| `apply` | Áp patch đã APPROVE vào working tree. Không stage, commit, đổi branch, push hay merge |
+
+### Quy trình nhiều agent
+
+| Vai trò | Phụ trách |
+|---|---|
+| Claude Code | Triển khai. Với 004 chỉ viết `reports/pilot.md` từ số liệu của controller |
+| Codex | Review kỹ thuật và tổng hợp kết luận cuối, chỉ đọc |
+| Antigravity (`agy`) | QA độc lập |
+| Python controller | Điều phối, chạy test, pilot, commit tạm trong bản clone và lưu checkpoint |
+| Product Owner | Tạo branch, commit, push, PR và merge |
+
+Mỗi vòng: Claude Code triển khai → Codex review và Antigravity QA chạy song song → Codex tổng hợp. Kết luận `APPROVE` tạo patch, `FIX` trả về Claude Code, `RETEST` chỉ làm lại QA, `BLOCKED` dừng để chủ dự án xử lý. Tối đa 4 vòng. Controller không chấp nhận `APPROVE` khi test, review hoặc QA chưa đạt.
+
+### Điều kiện cần
+
+- Linux hoặc WSL2 cho phép `unshare -Urn`. Test Go chạy trong network namespace chỉ có loopback.
+- Python 3.9 trở lên, chỉ dùng thư viện chuẩn. Go từ 1.22 cài sẵn, vì controller đặt `GOTOOLCHAIN=local`. Race test cần trình biên dịch C, ví dụ `gcc`.
+- Có trong PATH: `git`, `go`, `gofmt`, `unshare`, `claude`, `codex`, `agy`. Đăng nhập trước các CLI agent, `check` chỉ gọi `--version` nên không phát hiện thiếu đăng nhập. Riêng 004 cần thêm `docker` với daemon đang chạy. Docker có thể tải base image từ mạng ở lần build đầu.
+- Working tree sạch, kể cả file chưa track. Chỉ `tools/wwdm.py` được phép có thay đổi chưa commit. Controller làm việc trên bản clone của HEAD nên commit mọi thứ cần dùng trước khi `run`.
+- Giữ nguyên HEAD và branch từ `run` tới `apply`. Nếu commit giữa chừng, `resume` và `apply` sẽ từ chối.
+
+### API key
+
+Chỉ bước Discover của TASK-004 cần key. Controller và collector **không đọc file `.env`**. Export trong shell WSL, không ghi giá trị vào lệnh hay file trong repo:
+
+```sh
+read -rs PUBG_API_KEY && export PUBG_API_KEY
+python3 tools/wwdm.py 004 run
+```
+
+`check` chạy được khi chưa có key. Discover xong thì `resume` không cần key nữa, dù bước collect vẫn gọi mạng. Controller loại các biến `PUBG*` khỏi môi trường của agent và chỉ truyền key cho container Discover.
+
+### Checkpoint và log
+
+State nằm ngoài repo, tại `~/.local/state/wwdm/<repo-id>/<task>/`. `<repo-id>` là 12 ký tự đầu SHA-256 của đường dẫn root, nên chuyển thư mục repo sẽ tạo state mới. Mỗi lệnh in đường dẫn này ở dòng `State`.
+
+| Vị trí | Nội dung |
+|---|---|
+| `state.db` | Checkpoint SQLite, gồm số liệu pilot ở khóa `evidence` |
+| `baseline.txt` | Kết quả kiểm tra baseline |
+| `rN-dev.txt`, `rN-review.txt`, `rN-design.txt`, `rN-qa.txt`, `rN-lead.txt` | Output của agent ở vòng N, kèm file `.stderr` cùng tên |
+| `rN-tests.txt`, `rN-previous.txt` | Test của vòng N và test QA vòng trước, chỉ với 002/003 |
+| `rN-*-<số>/` | Bản clone làm việc |
+| `TASK-NNN.patch` | Patch đã duyệt, được kiểm tra SHA-256 khi `apply` |
+| `../lock` | Khóa chung các task, mỗi repo chỉ chạy một controller |
+
+Dữ liệu pilot thật nằm tại `~/wwdm-collection/pilot-004/<UTC>/`. Không đưa thư mục này vào Git.
+
+### Phục hồi
+
+1. Chạy `status`, đọc `error` và file log tương ứng.
+2. Xử lý nguyên nhân rồi chạy `resume`. Bước đã lưu được dùng lại, bước dở dang chạy lại từ đầu. Pilot dùng lại data root và snapshot nên không tải lại cặp đã tốt.
+3. Báo lỗi HEAD hoặc branch thay đổi: quay về đúng commit và branch in trong `status`.
+4. Báo lỗi checkpoint, snapshot hoặc patch thay đổi: không sửa tay file trong state hoặc data root. Giữ nguyên hiện trường để kiểm tra.
+5. Hết 4 vòng: đọc `r4-lead.txt`. `resume` không mở thêm vòng và CLI không có lệnh reset. Chủ dự án quyết định có chuyển thư mục state của task sang nơi khác để chạy lại từ đầu hay không. Với 004, việc đó khiến pilot gọi API lại.
+
+Controller ẩn output của container collector. Khi Discover hoặc collect lỗi, thông báo chỉ có exit code hoặc giai đoạn lỗi. Đối chiếu với [hướng dẫn collector](services/collector.md).
+
+### Khác biệt theo task
+
+| Task | Hành vi |
+|---|---|
+| 002 | Phát triển offline. Claude Code sửa collector, QA viết `tests/acceptance/task002_test.go` |
+| 003 | Như 002 với `task003_test.go`, thêm replay offline mọi cặp trong `WWDM_BRONZE` (mặc định `~/wwdm-collection/data/bronze`). `WWDM_LIMIT` giới hạn số cặp, `0` là tất cả. Hai giá trị được lưu ở lần `run` đầu, đổi biến sau đó không có tác dụng |
+| 004 | Kiểm tra Go và Docker, sau đó Discover shard `steam` và collect theo batch 1, 10 rồi phần còn thiếu, tới khi đủ 100 cặp hoặc hết 150 ID. Chạy lại không mạng để kiểm tra skipped và checksum. Patch chỉ chứa `reports/pilot.md` |
+
+`check` và lần `run` đầu dừng nếu file đầu ra của task đã có trong repo. Vì vậy 002 và 003 hiện không chạy lại được trên `main`, đây là hành vi có chủ đích của controller. Với 004, controller chưa đo trực tiếp số GET và RPM, báo cáo phải ghi rõ giới hạn này.
+
+### Script cũ
+
+`tools/wwdm002.py`, `tools/wwdm003.py` và `tools/wwdm004.py` là **legacy**, giữ lại để tra cứu. Không dùng cho công việc mới. Lưu ý `wwdm002.py run` tự push và tạo PR sau khi duyệt, còn `wwdm004.py run --live` gọi API thật. State cũ ở `~/.local/state/wwdm002/` và `~/.local/state/wwdm003_local/` không được chuyển sang controller mới.
+
+Task sau này phải mở rộng `tools/wwdm.py`, không tạo controller riêng cho từng task.
 
 ## Bản đồ tài liệu
 
@@ -35,7 +144,8 @@ Khi hai đội đang đấu súng, đội thứ ba gây sát thương vào một
 | Thiết kế hệ thống | [HLD](docs/architecture/high-level-design.md) · [Stack và ADR](docs/architecture/decisions.md) · [Data contract](docs/architecture/data-model.md) |
 | Cách hiểu tình huống | [Từ điển](docs/domain/glossary.md) · [Quy tắc](docs/domain/semantic-events.md) |
 | Kế hoạch và chất lượng | [Roadmap](docs/roadmap.md) · [Test](docs/testing/test-strategy.md) · [Ca mẫu](docs/testing/fixtures.md) |
-| Điều phối | [Quy ước chung](AGENTS.md) · [Claude](CLAUDE.md) · [Gemini](GEMINI.md) · [Review](docs/workflow/review.md) |
+| Vận hành | [Tự động hóa](#tự-động-hóa) · [Collector](services/collector.md) |
+| Điều phối | [Quy ước chung](AGENTS.md) · [Claude Code](CLAUDE.md) · [Antigravity](GEMINI.md) · [Review](docs/workflow/review.md) |
 
 ## Trạng thái thông tin
 

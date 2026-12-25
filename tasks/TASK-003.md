@@ -12,11 +12,11 @@ Claude bổ sung internal/collector, storage, limiter, unit test, Dockerfile và
 
 ## Acceptance criteria
 
-- [ ] AC1 · Worker mặc định 2, không vượt cấu hình. Test clock giả chứng minh quota, Retry-After, 429, 5xx, lỗi vĩnh viễn và hủy lúc backoff.
-- [ ] AC2 · Ghi file atomically và manifest cuối. Mô phỏng crash, checksum hỏng, duplicate đồng thời. Không tải lại phần tốt khi có đủ thông tin kiểm chứng.
-- [ ] AC3 · Rerun snapshot với run ID mới không GET cặp tốt. Một lỗi không dừng các ID độc lập. Summary cân bằng, có failed hoặc pending thì exit nonzero.
-- [ ] AC4 · Chạy Go test và race test nếu hỗ trợ. Docker build có hướng dẫn mount data và truyền env lúc chạy, không nhúng key.
+- [x] AC1 · Worker mặc định 2, không vượt cấu hình. Test clock giả chứng minh quota, Retry-After, 429, 5xx, lỗi vĩnh viễn và hủy lúc backoff.
+- [x] AC2 · Ghi file atomically và manifest cuối. Mô phỏng crash, checksum hỏng, duplicate đồng thời. Không tải lại phần tốt khi có đủ thông tin kiểm chứng.
+- [x] AC3 · Rerun snapshot với run ID mới không GET cặp tốt. Một lỗi không dừng các ID độc lập. Summary cân bằng, có failed hoặc pending thì exit nonzero.
+- [x] AC4 · Chạy Go test và race test nếu hỗ trợ. Docker build có hướng dẫn mount data và truyền env lúc chạy, không nhúng key.
 
 ## Bàn giao
 
-Dùng [mẫu PR](../docs/workflow/handoff.md). Gemini đối chiếu [chiến lược test](../docs/testing/test-strategy.md) và ChatGPT/Codex review cùng phiên bản.
+Dùng [mẫu PR](../docs/workflow/handoff.md). Antigravity đối chiếu [chiến lược test](../docs/testing/test-strategy.md) và Codex review cùng phiên bản.

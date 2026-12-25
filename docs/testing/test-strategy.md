@@ -1,6 +1,6 @@
 # QA và đánh giá dữ liệu
 
-Claude viết unit test đi kèm code. Gemini soạn oracle từ đặc tả trước khi xem implementation, chạy integration và kiểm tra dữ liệu trên cùng SHA với reviewer. Không dùng đầu ra của rule làm nhãn người.
+Claude viết unit test đi kèm code. Antigravity soạn oracle từ đặc tả trước khi xem implementation, chạy integration và kiểm tra dữ liệu trên cùng SHA với reviewer. Không dùng đầu ra của rule làm nhãn người.
 
 | Mã | Thử nghiệm | Kỳ vọng |
 |---|---|---|
