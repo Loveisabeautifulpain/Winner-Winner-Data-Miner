@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""python3 tools/wwdm.py {002,003,004} {check,run,status,resume,apply}
-002/003: offline development. 004: Docker pilot on steam. run/resume use live
-PUBG API for 004 only. Export PUBG_API_KEY in WSL. check never calls PUBG.
+"""python3 tools/wwdm.py {002,003,004} {check,run,status,resume,apply,audit}
+002/003: offline development. 004: Docker pilot (default steam). run/resume use live
+PUBG API for 004 only. Set PUBG_API_KEY in .env or the shell. check never calls PUBG.
 Only apply changes your checkout. No stage/commit/branch change in your repo.
 State is per repository and task. Legacy scripts and states are untouched.
+004 audit: remeasure completed pilot offline on a temporary copy (no agents).
+004 resume --report-only: require saved audit and pilot, never call PUBG.
 """
 import argparse, tempfile, random, statistics, math
 from collections import Counter
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 import concurrent.futures as futures
 import fcntl, hashlib, json, os, re, shutil, signal, sqlite3, subprocess as sp
@@ -26,6 +29,76 @@ NET = """import socket,fcntl,struct,os,sys
 s=socket.socket()
 fcntl.ioctl(s,0x8914,struct.pack('16sh22x',b'lo',9))
 os.execvp(sys.argv[1],sys.argv[1:])"""
+@dataclass(frozen=True)
+class Settings:
+    """Non-secret settings only. These values are saved in the run checkpoint."""
+    max_rounds: int = 4
+    agent_timeout_sec: int = 2400
+    test_timeout_sec: int = 900
+    bronze: str = '~/wwdm-collection/data/bronze'
+    limit: int = 0
+    replay_batch: int = 20
+    pilot_dir: str = '~/wwdm-collection/pilot-004'
+    shard: str = 'steam'
+    seed: int = 4
+    workers: int = 2
+    docker_timeout_sec: int = 3600
+
+    @classmethod
+    def read(cls, env):
+        values = {}
+        for field in fields(cls):
+            name = 'WWDM_' + field.name.upper()
+            value = env.get(name) or str(field.default)
+            if field.type is int:
+                try:
+                    value = int(value)
+                except ValueError:
+                    raise RuntimeError(f'{name} phải là số nguyên.') from None
+                if field.name != 'seed':
+                    minimum = 0 if field.name == 'limit' else 1
+                    require(value >= minimum, f'{name} phải từ {minimum} trở lên.')
+            elif field.name == 'shard':
+                require(re.fullmatch('[A-Za-z0-9_-]+', value), 'WWDM_SHARD không hợp lệ.')
+            else:
+                require(value.strip(), f'{name} không được trống.')
+                value = str(Path(value).expanduser().resolve())
+            values[field.name] = value
+        return cls(**values)
+
+
+CONFIG_KEYS = {'WWDM_' + f.name.upper() for f in fields(Settings)} | {'PUBG_API_KEY'}
+config = Settings()
+
+
+def load_dotenv(path):
+    """Load only user-configurable controller settings. Shell values take priority."""
+    try:
+        lines = path.read_text(encoding='utf-8-sig').splitlines()
+    except FileNotFoundError:
+        return
+    except (OSError, UnicodeError):
+        raise RuntimeError('Không đọc được .env. Kiểm tra quyền đọc và mã hóa UTF-8.') from None
+
+    for number, line in enumerate(lines, 1):
+        name, sep, value = line.strip().removeprefix('export ').partition('=')
+        name = name.strip()
+        if name not in CONFIG_KEYS or name in os.environ:
+            continue
+        value = value.strip()
+        if not sep:
+            raise RuntimeError(f'.env dòng {number}: thiếu dấu = cho {name}.')
+        if value.startswith('#'):
+            continue
+        if value.startswith(("'", '"')):
+            value, end, tail = value[1:].partition(value[0])
+            if not end or (tail.strip() and not tail.lstrip().startswith('#')):
+                raise RuntimeError(f'.env dòng {number}: kiểm tra dấu nháy của {name}.')
+        else:
+            value = re.split(r'\s+#', value, maxsplit=1)[0].rstrip()
+        if value:
+            os.environ[name] = value
+
 def require(ok, msg):
     if not ok: raise RuntimeError(msg)
 def log(*a):
@@ -56,7 +129,7 @@ def offline(d,args,extra=None):
                    GOWORK='off',GOTOOLCHAIN='local',GOSUMDB='off',GOTELEMETRY='off')
         if extra: env.update(extra)
         p=sp.run(['unshare','-Urn',sys.executable,'-c',NET,*args],cwd=d,env=env,
-                 stdout=sp.PIPE,stderr=sp.STDOUT,timeout=900,stdin=sp.DEVNULL)
+                 stdout=sp.PIPE,stderr=sp.STDOUT,timeout=config.test_timeout_sec,stdin=sp.DEVNULL)
         return p.returncode,p.stdout.decode(errors='replace')
 def get(k):
     with LOCK:
@@ -96,7 +169,7 @@ def agent(key,tool,d,prompt):
     err=HOME/(key+'.stderr')
     with err.open('wb') as e:
         p=sp.Popen(cmd,cwd=d,env=ENV,stdin=sp.PIPE,stdout=sp.PIPE,stderr=e,start_new_session=True)
-        try: b=p.communicate(prompt.encode() if tool=='codex' else b'',timeout=2400)[0]
+        try: b=p.communicate(prompt.encode() if tool=='codex' else b'',timeout=config.agent_timeout_sec)[0]
         except BaseException:
             try: os.killpg(p.pid,signal.SIGKILL)
             except ProcessLookupError: pass
@@ -162,7 +235,7 @@ def testing(d,k):
     report(k,out)
     return good,trim(out,12000)
 def inputs():
-    cfg=get('inputs') or [str(Path(os.getenv('WWDM_BRONZE','~/wwdm-collection/data/bronze')).expanduser().resolve()),int(os.getenv('WWDM_LIMIT','0'))]
+    cfg=get('inputs') or [config.bronze,config.limit]
     root,limit=Path(cfg[0]),cfg[1]
     require(limit>=0 and all((root/x).is_dir() for x in ('matches','telemetry')),
             'Kiểm tra WWDM_BRONZE, cần matches/ và telemetry/ trong '+str(root))
@@ -180,8 +253,8 @@ def inputs():
 def replay(d,pairs):
     import tempfile
     reasons='MATCH_JSON MATCH_ID ASSET TELEMETRY_JSON EMPTY SIZE REDIRECT AUTH TIMEOUT WRITE CHECKSUM MANIFEST SUMMARY RERUN EXTRA_GET OTHER'.split()
-    for i in range(0,len(pairs),20):
-        batch=pairs[i:i+20]
+    for i in range(0,len(pairs),config.replay_batch):
+        batch=pairs[i:i+config.replay_batch]
         log('Replay',i+1,'→',i+len(batch),'/',len(pairs))
         with tempfile.TemporaryDirectory() as tmp:
             for p,t,rel in batch:
@@ -191,7 +264,7 @@ def replay(d,pairs):
                     shutil.copyfile(src,dst)
                     dst.chmod(0o400)
             try:
-                rc,out=offline(d,['go','test','-count=1','-v','-timeout=14m','-run','^TestLocalReplay003$','./cmd/collector'],
+                rc,out=offline(d,['go','test','-count=1','-v',f'-timeout={config.test_timeout_sec}s','-run','^TestLocalReplay003$','./cmd/collector'],
                                dict(WWDM_REPLAY=tmp,WWDM_LIMIT=str(len(batch))))
             except sp.TimeoutExpired:
                 return False,'Replay timeout. Check fake clock, retries and cancellation.'
@@ -217,7 +290,7 @@ never send a real request. Inject mock transport into actual production collecti
 for each pair, then rerun with fresh run ID and same temp storage, assert skipped and zero GETs.
 Assert first run complete, stored bytes and manifest checksums. Use t.TempDir per pair.
 Require exactly WWDM_LIMIT pairs, walk recursively, including flat layout (default shard steam).
-Each batch contains up to 20 pairs. Use fake clock and avoid sleeping. Avoid logging any raw errors.
+Batch size is set by the controller. Use fake clock and avoid sleeping. Avoid logging any raw errors.
 On success print exactly one standalone line via fmt.Printf("REPLAY_OK pairs=%d\\n", verified).
 On failure use t.Fatalf("REPLAY_FAIL reason=CHECKSUM") or another exact reason from:
 MATCH_JSON MATCH_ID ASSET TELEMETRY_JSON EMPTY SIZE REDIRECT AUTH TIMEOUT WRITE CHECKSUM
@@ -233,7 +306,8 @@ Keep existing tests. Standard library only. Sequential collection, injectable mo
 Explain QA entry points. End READY. Prior findings follow.
 """
 def call(*cmd,cap=False,env=ENV,cwd=ROOT):
-    p=sp.run(cmd,env=env,cwd=cwd,check=True,stdout=sp.PIPE if cap else None)
+    timeout = config.docker_timeout_sec if cmd[0] == 'docker' else None
+    p=sp.run(cmd,env=env,cwd=cwd,check=True,timeout=timeout,stdout=sp.PIPE if cap else None)
     return p.stdout.decode().strip() if cap else None
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def read(p):return json.loads(p.read_bytes())
@@ -248,7 +322,7 @@ def container(img,root,args,network=False,key=False):
     name='wwdm-'+os.urandom(8).hex()
     try:
         return sp.run([*cmd,'--name',name,img,*args,'--data-dir','/data'],env=env,
-                      stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=3600).returncode
+                      stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=config.docker_timeout_sec).returncode
     except (sp.TimeoutExpired,KeyboardInterrupt):
         sp.run(['docker','rm','-f',name],env=ENV,capture_output=True,timeout=20)
         raise
@@ -272,16 +346,16 @@ def build(R):
         img=iid.read_text().strip()
         data=Path(tmp)/'data';data.mkdir()
         (data/'ids.txt').write_text('m1\nm1\nm2\n')
-        rc=container(img,data,['discover','--ids','/data/ids.txt','--shard','steam','--run-id','smoke'])
+        rc=container(img,data,['discover','--ids','/data/ids.txt','--shard',config.shard,'--run-id','smoke'])
         require(rc==0,'Docker discover thất bại. Kiểm tra ENTRYPOINT, mount và UID trong services/collector.md.')
         require([x['match_id'] for x in rows(data/'runs/smoke/ids.jsonl')]==['m1','m2'],'Snapshot smoke sai.')
     print('PASS Go + Docker discover offline. Chưa gọi PUBG.')
     return img
 def verify(root,mid):
     bronze=root/'bronze'
-    def file(sub):return bronze/sub/'steam'/(mid+'.json')
+    def file(sub):return bronze/sub/config.shard/(mid+'.json')
     m=read(file('manifests'))
-    require(m['status']=='complete' and m['match_id']==mid and m['shard']=='steam','Manifest sai.')
+    require(m['status']=='complete' and m['match_id']==mid and m['shard']==config.shard,'Manifest sai.')
     paths=[file('matches'),file('telemetry')]
     for p,k in zip(paths,['match','telemetry']):
         require(p.stat().st_size==m[k+'_bytes'] and digest(p)==m[k+'_sha256'],'Checksum hoặc kích thước sai.')
@@ -297,19 +371,19 @@ def verify(root,mid):
 def pilot(img,base):
     """Reuse the snapshot and data root across interruptions, never rerun completed stages."""
     utc=get('utc') or save('utc',datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
-    root=Path.home()/'wwdm-collection'/'pilot-004'/utc
+    root=Path(config.pilot_dir)/utc
     require(not root.resolve().is_relative_to(ROOT),'Data root phải ngoài repo.')
     root.mkdir(parents=True,exist_ok=True)
     log('Pilot',root)
     save('pilot-dir',str(root))
-    seed=4
+    seed=config.seed
     def run_id(label):
         return label+'-'+os.urandom(6).hex()
     disc=get('discovery')
     if not disc:
-        require(os.getenv('PUBG_API_KEY','').strip(),'Hãy export PUBG_API_KEY trong WSL rồi resume.')
+        require(os.getenv('PUBG_API_KEY','').strip(),'Đặt PUBG_API_KEY trong .env hoặc shell rồi resume.')
         name=run_id('discover')
-        rc=container(img,root,['discover','--live','--shard','steam','--run-id',name],True,True)
+        rc=container(img,root,['discover','--live','--shard',config.shard,'--run-id',name],True,True)
         require(rc==0,f'Discover exit {rc}. Kiểm tra key, DNS, HTTPS và quota rồi resume.')
         path=root/'runs'/name/'ids.jsonl'
         disc=save('discovery',[name,digest(path)])
@@ -318,7 +392,7 @@ def pilot(img,base):
     items={}
     for row in rows(path):
         mid=row['match_id']
-        require(row['shard']=='steam' and re.fullmatch('[A-Za-z0-9_-]+',mid),'Sai ID hoặc shard.')
+        require(row['shard']==config.shard and re.fullmatch('[A-Za-z0-9_-]+',mid),'Sai ID hoặc shard.')
         items[mid]=row
     ids=sorted(items)
     random.Random(seed).shuffle(ids)
@@ -335,7 +409,7 @@ def pilot(img,base):
             path.write_text(''.join(json.dumps(items[x])+'\n' for x in batch))
             log(label,len(batch),'ID', 'online' if network else 'offline')
             start=time.monotonic()
-            rc=container(img,root,['collect','--snapshot','/data/'+path.name,'--run-id',name,'--workers','2'],network)
+            rc=container(img,root,['collect','--snapshot','/data/'+path.name,'--run-id',name,'--workers',str(config.workers)],network)
             seconds=round(time.monotonic()-start,3)
             require(rc in (0,1),f'Collect exit {rc}. Kiểm tra Docker, mount và CLI.')
         folder=root/'runs'/name
@@ -384,7 +458,7 @@ def pilot(img,base):
     sizes=sorted(v[0] for v in good.values())
     squad=sum(v[2] for v in good.values());hits=sum(v[3] for v in good.values())
     decision='GO' if len(good)==100 and hits else 'REDUCE_SCOPE'
-    evidence=dict(utc=utc,commit=base,shard='steam',seed=seed,workers=2,image=img,
+    evidence=dict(utc=utc,commit=base,shard=config.shard,seed=seed,workers=config.workers,image=img,
         available=len(ids),selected=tested,verified=len(good),reused=recovered,
         failed_by_stage=dict(errors),batches=facts,events=sum(v[1] for v in good.values()),
         squad=squad,squad_with_located_enemy_hit=hits,rerun_skipped=len(result),
@@ -395,6 +469,182 @@ def pilot(img,base):
         estimated_bytes_10000_pairs=round(statistics.mean(sizes)*10000),recommendation=decision,
         limitations='No HTTP instrumentation. GET counts and RPM unavailable. attempts from collector. Times cover completed collect batches only, excluding discovery and interrupted runs. Squad proxy requires timestamp, distinct teams, positive damage and victim x/y, not proof of rule accuracy.')
     return save('evidence',evidence)
+
+# Built only in a temporary clone at the collection SHA. No HTTP request can leave
+# this transport, even if a pair unexpectedly needs repair.
+OFFLINE_PROBE = r"""
+package main
+
+import (
+    "context"
+    "encoding/json"
+    "errors"
+    "net/http"
+    "os"
+    "strconv"
+    "sync/atomic"
+
+    "github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/collector"
+    "github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/discovery"
+)
+
+type counter struct { gets, other atomic.Int64 }
+func (c *counter) RoundTrip(req *http.Request) (*http.Response, error) {
+    if req.Method == http.MethodGet { c.gets.Add(1) } else { c.other.Add(1) }
+    return nil, errors.New("offline audit")
+}
+
+func main() {
+    root := os.Args[1]
+    workers, err := strconv.Atoi(os.Args[2])
+    if err != nil || workers < 1 { os.Exit(2) }
+    data, err := os.ReadFile(root+"/snapshot.jsonl")
+    if err != nil { os.Exit(2) }
+    records, err := discovery.ParseSnapshot(data)
+    if err != nil { os.Exit(2) }
+    c := new(counter)
+    report, err := collector.Run(context.Background(), records, root, "audit",
+        collector.Options{Workers: workers, Transport: c})
+    json.NewEncoder(os.Stdout).Encode(map[string]any{
+        "gets": c.gets.Load(), "other_http": c.other.Load(),
+        "skipped": report.Summary.Skipped, "ok": err == nil,
+    })
+}
+"""
+
+
+def valid_time(value):
+    if not isinstance(value, str):
+        return False
+    # Python 3.10 accepts only three or six fractional digits. Normalize a
+    # temporary copy for validation only, never change stored event times.
+    if '.' in value:
+        value = re.sub(r'\.(\d+)(?=Z$|[+-]\d\d:\d\d$)',
+                       lambda m: '.' + m[1][:6].ljust(6, '0'), value)
+    try:
+        return datetime.fromisoformat(value.removesuffix('Z') + ('+00:00' if value.endswith('Z') else '')).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def count_fields(events, totals, squad):
+    hits = missing = unknown = 0
+    def number(x):
+        return type(x) in (float, int) and math.isfinite(x)
+
+    for e in events:
+        if not isinstance(e, dict):
+            e = {}
+        kind = e.get('_T')
+        if not isinstance(kind, str) or not re.fullmatch('Log[A-Za-z0-9]{1,64}', kind):
+            kind = 'other'
+        counts = totals.setdefault(kind, Counter())
+        counts['n'] += 1
+        timed = valid_time(e.get('_D'))
+        counts['timestamp'] += timed
+        teams = {}
+        victim_xy = False
+        for role in ('attacker', 'victim', 'character', 'killer', 'reviver', 'finisher', 'dBNOMaker'):
+            if role not in e and not (kind == 'LogPlayerTakeDamage' and role in ('attacker','victim')):
+                continue
+            actor = e.get(role)
+            actor = actor if isinstance(actor, dict) else {}
+            team = actor.get('teamId')
+            loc = actor.get('location')
+            xy = isinstance(loc, dict) and number(loc.get('x')) and number(loc.get('y'))
+            if type(team) is int:
+                teams[role] = team
+            counts[role+'_team'] += role in teams
+            counts[role+'_xy'] += xy
+            if role == 'victim':
+                victim_xy = xy
+        if kind != 'LogPlayerTakeDamage' or not number(e.get('damage')) or e['damage'] <= 0:
+            continue
+        if 'attacker' not in teams or 'victim' not in teams:
+            unknown += 1
+            squad['unknown_team_without_attacker'] += e.get('attacker') is None
+        elif teams['attacker'] != teams['victim']:
+            hits += 1
+            missing += not (timed and victim_xy)
+    squad['matches'] += 1
+    squad['positive_damage_unknown_team'] += unknown
+    squad['opposing_hits'] += hits
+    squad['hits_missing_time_or_victim_xy'] += missing
+    squad['no_opposing_hits'] += not hits
+    squad['all_hits_timed_located'] += hits > 0 and missing == 0
+    squad['also_no_unknown_team'] += hits > 0 and missing == 0 and unknown == 0
+
+
+def audit_pilot(base, evidence):
+    require(evidence and evidence['commit'] == base and evidence['shard'] == config.shard
+            and evidence['workers'] == config.workers, 'Thiếu evidence hoặc sai baseline pilot.')
+    root = Path(get('pilot-dir'))
+    require(root.resolve() == Path(config.pilot_dir)/get('utc') and not root.resolve().is_relative_to(ROOT),
+            'Sai data root pilot.')
+    label, _, summary_hash, results_hash = get('rerun')
+    prior = root/'runs'/label
+    require(digest(prior/'summary.json') == summary_hash and digest(prior/'results.jsonl') == results_hash,
+            'Checkpoint rerun đã thay đổi.')
+    totals, modes = {}, {}
+    with tempfile.TemporaryDirectory() as tmp:
+        data = Path(tmp)/'data'
+        data.mkdir()
+        snapshot = data/'snapshot.jsonl'
+        shutil.copyfile(root/(label+'.jsonl'), snapshot)
+        ids = [r['match_id'] for r in rows(snapshot) if r['shard'] == config.shard]
+        require(len(ids) == len(set(ids)) == len(rows(snapshot)) == evidence['verified'] > 0
+                and ids == sorted(r['match_id'] for r in rows(prior/'results.jsonl'))
+                and all(re.fullmatch('[A-Za-z0-9_-]+', x) for x in ids), 'Snapshot rerun không khớp.')
+        hashes = {}
+        for sub in ('matches','telemetry','manifests'):
+            folder = Path('bronze')/sub/config.shard
+            (data/folder).mkdir(parents=True)
+            for mid in ids:
+                rel = folder/(mid+'.json')
+                require((root/rel).resolve() == root/rel, 'Symlink trong Bronze.')
+                shutil.copyfile(root/rel, data/rel)
+                hashes[rel] = digest(data/rel)
+        src = Path(tmp)/'src'
+        clone(ROOT, src, base)
+        (src/'audit_probe.go').write_text(OFFLINE_PROBE)
+        rc, out = offline(src, ['go','run','-buildvcs=false','audit_probe.go',str(data),str(config.workers)])
+        require(rc == 0, 'Không chạy được probe Go offline. Kiểm tra PATH và unshare.')
+        probe = json.loads(out)
+        require(probe['ok'] and probe['gets'] == probe['other_http'] == 0 and probe['skipped'] == len(ids),
+                'Rerun offline không đạt. GET='+str(probe['gets']))
+        log('HTTP probe offline', probe)
+        for i, mid in enumerate(ids, 1):
+            bronze = data/'bronze'
+            def file(sub):
+                return bronze/sub/config.shard/(mid+'.json')
+            manifest = read(file('manifests'))
+            require(manifest['match_id'] == mid and manifest['shard'] == config.shard
+                    and manifest['status'] == 'complete'
+                    and digest(file('matches')) == manifest['match_sha256']
+                    and digest(file('telemetry')) == manifest['telemetry_sha256'], 'Sai checksum Bronze.')
+            mode = read(file('matches'))['data']['attributes'].get('gameMode')
+            mode = mode if mode in ('squad','squad-fpp') else 'other'
+            count_fields(read(file('telemetry')), totals, modes.setdefault(mode, Counter()))
+            if i % 10 == 0:
+                log('Coverage', i, '/', len(ids))
+        require(all(digest(data/p) == h == digest(root/p) for p,h in hashes.items()), 'Bronze thay đổi.')
+        require(sum(c['n'] for c in totals.values()) == evidence['events'], 'Sai tổng event.')
+    coverage = {}
+    for kind, counts in sorted(totals.items()):
+        n = counts.pop('n')
+        coverage[kind] = dict(n=n, fields={k:[v,round(100*v/n,4)] for k,v in counts.items()})
+    return dict(offline_probe=probe, checksums_unchanged=True, modes=modes, coverage=coverage,
+        method='Separate offline replay of saved rerun snapshot on copied Bronze at collection SHA. '
+        'Injected blocking HTTP RoundTripper counts GET calls, network namespace isolated. '
+        'Each field=[count,percent] of all n events of that type. Timestamp parses with timezone, '
+        'teamId integer, xy finite. Role fields measured when applicable. '
+        'Per mode: opposing hits are positive damage between known distinct teams. '
+        'all_hits_timed_located counts matches with hits and no missing timestamp or victim xy on those hits. '
+        'also_no_unknown_team additionally excludes any positive damage with unknown team (including environmental). '
+        'unknown_team_without_attacker is the subset with null/absent attacker, not necessarily corrupt data. '
+        'Report both fractions over all squad and squad-fpp matches, including no-hit matches. '
+        'These are completeness diagnostics, not a new acceptance threshold or proof of rule accuracy.')
+
 
 def preflight():
     for tool in ['git','claude','codex','agy','go','gofmt','unshare']+(['docker'] if TASK=='004' else []):
@@ -409,7 +659,7 @@ def preflight():
     require(rc==0 and 'go version' in out,'Cần Go và unshare -Urn trong WSL. '+out[:250])
     for tool in ('claude','codex','agy'):
         call(tool,'--version')
-    if TASK=='004':log('PUBG_API_KEY', 'đã export' if os.getenv('PUBG_API_KEY') else 'chưa export, check vẫn chạy được')
+    if TASK=='004':log('PUBG_API_KEY', 'đã cấu hình' if os.getenv('PUBG_API_KEY', '').strip() else 'chưa cấu hình, check vẫn chạy được')
 
 def qa_code(d,new,k,old,feedback):
     staged=get(k+'-suite')
@@ -438,7 +688,7 @@ def execute(base,pairs=(),evidence=None):
     prev=ROOT;sha=base;old='';feedback='';mode='FIX'
     pilot_task=TASK=='004'
     facts=json.dumps(evidence,ensure_ascii=False,indent=2) if pilot_task else ''
-    for i in range(1,5):
+    for i in range(1,config.max_rounds+1):
         k='r'+str(i)
         impl=get(k+'-dev')
         if not impl:
@@ -450,7 +700,9 @@ def execute(base,pairs=(),evidence=None):
                     prompt="""Claude Code. Read CLAUDE.md. Only write reports/pilot.md in Vietnamese.
 The controller ran the approved collector. Reconcile AC1–4 including sample and batch sizes,
 event count, bytes, retries, performance, squad proxy fraction, decision with rationale,
-uncertainties and unavailable metrics. Do not claim direct GET measurement or a full rule test.
+uncertainties and unavailable metrics. Only offline_audit measures GET on a separate isolated replay, never on the original live run.
+Use offline_audit if present for AC3. Report field coverage by event type and role with denominators,
+including squad completeness diagnostics. Do not claim a full rule test or invent thresholds.
 No raw data, links, keys or local paths. No code changes. End READY.
 Controller measurements follow.\n"""+facts+'\nPrior feedback:\n'
                 else:prompt=DEV2 if TASK=='002' else DEV3
@@ -534,17 +786,41 @@ Controller evidence: {proof}""")
             log(f'APPROVE · python3 tools/wwdm.py {TASK} apply')
             return
         prev,sha,feedback,mode=d,new,trim(final,7000),final.splitlines()[-1]
-    raise RuntimeError('Đã hết 4 vòng. Xem r4-lead.txt.')
+    raise RuntimeError(f'Đã hết {config.max_rounds} vòng. Xem r{config.max_rounds}-lead.txt.')
 
 def patch_path():return HOME/f'TASK-{TASK}.patch'
 
-def dispatch(op):
+def dispatch(op, report_only=False):
+    global config
     base=get('base');approved=get('approved')
+    if report_only:
+        require(TASK == '004' and op == 'resume' and base and get('baseline')
+                and get('evidence') and get('offline-audit'),
+                'Cần checkpoint pilot hoàn tất và 004 audit trước khi tiếp tục báo cáo.')
+    if base and op != 'check':
+        # Legacy runs used fixed defaults and stored replay inputs separately.
+        saved = get('settings')
+        config = Settings(**saved) if saved else Settings.read({})
+    elif op in ('check', 'run'):
+        config = Settings.read(os.environ)
+    if TASK == '004' and op in ('check', 'run', 'resume'):
+        require(not Path(config.pilot_dir).is_relative_to(ROOT), 'WWDM_PILOT_DIR phải ngoài repo.')
+    if op == 'audit':
+        require(TASK == '004' and base and get('evidence') and not approved, 'Cần pilot 004 đã thu thập, chưa duyệt.')
+        require(head(ROOT) == base and clean(ROOT) and get('branch') == git(ROOT,'branch','--show-current'),
+                'Sai branch, HEAD hoặc working tree.')
+        audit = audit_pilot(base, get('evidence'))
+        save('offline-audit', audit)
+        log('Đã lưu số liệu offline.', audit['modes'])
+        return
     if op=='status':
         print('HEAD ban đầu',base,'· branch',get('branch'))
+        audit = get('offline-audit')
+        if audit:
+            print('Offline audit', audit['offline_probe'], '· event types', len(audit['coverage']))
         for key in ['phase','pilot-dir','evidence','replay-proof','approved','applied','error']:
             if get(key):print(key,get(key))
-        for i in range(1,5):
+        for i in range(1,config.max_rounds+1):
             k='r'+str(i)
             completed=[x for x in ('dev','review','suite','qa','replay','lead') if get(k+'-'+x)]
             started=[x for x in ('dev','review','design','qa','lead') if get(k+'-'+x+'-started') and not get(k+'-'+x+'-finished')]
@@ -572,6 +848,7 @@ def dispatch(op):
     preflight()
     current=head(ROOT)
     if op!='check' and not base:
+        save('settings', asdict(config))
         base=current;save('branch',git(ROOT,'branch','--show-current'));save('base',base)
     pairs=[];evidence=get('evidence')
     if TASK=='003':
@@ -595,16 +872,20 @@ def dispatch(op):
         save('baseline',True)
     if TASK=='004':
         if not evidence:
+            require(not report_only, 'Thiếu evidence. Không chạy live trong chế độ chỉ báo cáo.')
             save('phase','PILOT')
-            require(get('discovery') or os.getenv('PUBG_API_KEY','').strip(),'Chưa export PUBG_API_KEY. Dùng resume sau khi export.')
+            require(get('discovery') or os.getenv('PUBG_API_KEY','').strip(),'Đặt PUBG_API_KEY trong .env hoặc shell rồi resume.')
             call('docker','info','--format','{{.ServerVersion}}')
             img=get('image')
-            if sp.run(['docker','image','inspect',img],env=ENV,capture_output=True).returncode:
+            if sp.run(['docker','image','inspect',img],env=ENV,capture_output=True,timeout=config.docker_timeout_sec).returncode:
                 with tempfile.TemporaryDirectory(dir=HOME) as tmp:
                     d=Path(tmp)/'baseline';clone(ROOT,d,current)
                     require(build(d)==img,'Image thay đổi. Kiểm tra lại Docker image gốc.')
             evidence=pilot(img,base)
         else:log('Dùng lại số liệu pilot. Không gọi PUBG.')
+        audit = get('offline-audit')
+        if audit:
+            evidence = dict(evidence, offline_audit=audit)
     require(head(ROOT)==base and clean(ROOT),'Repo thay đổi trong quá trình kiểm tra.')
     save('phase','AGENTS')
     execute(base,pairs,evidence)
@@ -614,11 +895,17 @@ def main():
     global TASK,HOME,QA,db
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('task',choices=['002','003','004'])
-    parser.add_argument('command',choices=['check','run','status','resume','apply'])
+    parser.add_argument('command',choices=['check','run','status','resume','apply','audit'])
+    parser.add_argument('--report-only', action='store_true',
+                        help='004 resume: chỉ chạy vòng báo cáo từ evidence và audit đã lưu')
     args=parser.parse_args()
+    if args.report_only and (args.task, args.command) != ('004', 'resume'):
+        parser.error('--report-only chỉ dùng với 004 resume')
     TASK=args.task
     QA='reports/pilot.md' if TASK=='004' else f'tests/acceptance/task{TASK}_test.go'
     require(git(ROOT,'rev-parse','--show-toplevel')==str(ROOT),'Chạy từ root repo.')
+    if args.command in ('check', 'run', 'resume') and not args.report_only:
+        load_dotenv(ROOT / '.env')
     HOME=Path.home()/'.local/state/wwdm'/hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:12]/TASK
     require(not HOME.is_relative_to(ROOT),'State phải ngoài repo.')
     HOME.mkdir(parents=True,exist_ok=True);log('State',HOME)
@@ -630,7 +917,7 @@ def main():
         db.execute('CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,val TEXT)')
         try:
             if args.command in ('run','resume'):save('error',None)
-            dispatch(args.command)
+            dispatch(args.command, args.report_only)
         except (Exception,KeyboardInterrupt) as e:
             if args.command in ('run','resume'):save('error',safe_error(e))
             raise

@@ -71,7 +71,7 @@ Cú pháp chung là `python3 tools/wwdm.py {002,003,004} {check,run,status,resum
 | Python controller | Điều phối, chạy test, pilot, commit tạm trong bản clone và lưu checkpoint |
 | Product Owner | Tạo branch, commit, push, PR và merge |
 
-Mỗi vòng: Claude Code triển khai → Codex review và Antigravity QA chạy song song → Codex tổng hợp. Kết luận `APPROVE` tạo patch, `FIX` trả về Claude Code, `RETEST` chỉ làm lại QA, `BLOCKED` dừng để chủ dự án xử lý. Tối đa 4 vòng. Controller không chấp nhận `APPROVE` khi test, review hoặc QA chưa đạt.
+Mỗi vòng: Claude Code triển khai → Codex review và Antigravity QA chạy song song → Codex tổng hợp. Kết luận `APPROVE` tạo patch, `FIX` trả về Claude Code, `RETEST` chỉ làm lại QA, `BLOCKED` dừng để chủ dự án xử lý. Mặc định tối đa 4 vòng (`WWDM_MAX_ROUNDS`). Controller không chấp nhận `APPROVE` khi test, review hoặc QA chưa đạt.
 
 ### Điều kiện cần
 
@@ -81,14 +81,28 @@ Mỗi vòng: Claude Code triển khai → Codex review và Antigravity QA chạy
 - Working tree sạch, kể cả file chưa track. Chỉ `tools/wwdm.py` được phép có thay đổi chưa commit. Controller làm việc trên bản clone của HEAD nên commit mọi thứ cần dùng trước khi `run`.
 - Giữ nguyên HEAD và branch từ `run` tới `apply`. Nếu commit giữa chừng, `resume` và `apply` sẽ từ chối.
 
-### API key
+### Cấu hình môi trường
 
-Chỉ bước Discover của TASK-004 cần key. Controller và collector **không đọc file `.env`**. Export trong shell WSL, không ghi giá trị vào lệnh hay file trong repo:
+`tools/wwdm.py` tự đọc `.env` ở root repo. Nếu chưa có file, sao chép [`.env.example`](.env.example) thành `.env` rồi điền các giá trị cần dùng. Không commit `.env`.
 
-```sh
-read -rs PUBG_API_KEY && export PUBG_API_KEY
-python3 tools/wwdm.py 004 run
-```
+| Biến | Mặc định | Cách dùng |
+|---|---|---|
+| `PUBG_API_KEY` | Trống | Chỉ cần cho Discover live. |
+| `WWDM_MAX_ROUNDS` | 4 | Tổng số vòng, bao gồm vòng đầu. |
+| `WWDM_AGENT_TIMEOUT_SEC` | 2400 | Số giây tối đa mỗi lượt agent. |
+| `WWDM_TEST_TIMEOUT_SEC` | 900 | Số giây tối đa mỗi lệnh kiểm thử offline. |
+| `WWDM_BRONZE` | `~/wwdm-collection/data/bronze` | Thư mục Bronze cho replay. |
+| `WWDM_LIMIT` | 0 | Giới hạn tổng số cặp replay, 0 dùng tất cả. |
+| `WWDM_REPLAY_BATCH` | 20 | Số cặp tối đa mỗi batch replay. |
+| `WWDM_PILOT_DIR` | `~/wwdm-collection/pilot-004` | Thư mục gốc ngoài repo, mỗi pilot có thư mục UTC riêng. |
+| `WWDM_SHARD` | `steam` | Shard pilot, chỉ dùng chữ và số ASCII, `-`, `_`. |
+| `WWDM_SEED` | 4 | Seed nguyên dùng để xáo trộn ID pilot. |
+| `WWDM_WORKERS` | 2 | Số worker cho mỗi lượt collect của pilot. |
+| `WWDM_DOCKER_TIMEOUT_SEC` | 3600 | Số giây tối đa mỗi lệnh Docker build, kiểm tra hoặc chạy container. |
+
+Ưu tiên biến đã export trong shell, sau đó đến `.env`, cuối cùng là mặc định. Mỗi dòng có dạng `TÊN=giá trị`, có thể dùng nháy đơn hoặc kép. Controller bỏ qua giá trị rỗng trong file, không thực thi lệnh hay nội suy biến. Đường dẫn hỗ trợ `~`. Số vòng, timeout, kích thước batch và số worker phải là số nguyên dương. Khi chạy trực tiếp Go collector, bạn vẫn cần export biến cần dùng trong shell.
+
+`check` dùng cấu hình hiện tại. Lần `run` đầu lưu các tham số vận hành vào checkpoint, ngoại trừ API key. Khi tiếp tục cùng lượt chạy, controller dùng lại các tham số đã lưu và đọc lại key nếu cần. Checkpoint cũ chưa lưu cấu hình dùng mặc định cùng đầu vào replay đã lưu.
 
 `check` chạy được khi chưa có key. Discover xong thì `resume` không cần key nữa, dù bước collect vẫn gọi mạng. Controller loại các biến `PUBG*` khỏi môi trường của agent và chỉ truyền key cho container Discover.
 
@@ -106,7 +120,7 @@ State nằm ngoài repo, tại `~/.local/state/wwdm/<repo-id>/<task>/`. `<repo-i
 | `TASK-NNN.patch` | Patch đã duyệt, được kiểm tra SHA-256 khi `apply` |
 | `../lock` | Khóa chung các task, mỗi repo chỉ chạy một controller |
 
-Dữ liệu pilot thật nằm tại `~/wwdm-collection/pilot-004/<UTC>/`. Không đưa thư mục này vào Git.
+Dữ liệu pilot thật nằm tại `<WWDM_PILOT_DIR>/<UTC>/`. Không đưa thư mục này vào Git.
 
 ### Phục hồi
 
@@ -114,7 +128,7 @@ Dữ liệu pilot thật nằm tại `~/wwdm-collection/pilot-004/<UTC>/`. Khôn
 2. Xử lý nguyên nhân rồi chạy `resume`. Bước đã lưu được dùng lại, bước dở dang chạy lại từ đầu. Pilot dùng lại data root và snapshot nên không tải lại cặp đã tốt.
 3. Báo lỗi HEAD hoặc branch thay đổi: quay về đúng commit và branch in trong `status`.
 4. Báo lỗi checkpoint, snapshot hoặc patch thay đổi: không sửa tay file trong state hoặc data root. Giữ nguyên hiện trường để kiểm tra.
-5. Hết 4 vòng: đọc `r4-lead.txt`. `resume` không mở thêm vòng và CLI không có lệnh reset. Chủ dự án quyết định có chuyển thư mục state của task sang nơi khác để chạy lại từ đầu hay không. Với 004, việc đó khiến pilot gọi API lại.
+5. Khi hết số vòng đã cấu hình, đọc `rN-lead.txt` với N là số vòng cuối. `resume` không mở thêm vòng và CLI không có lệnh reset. Chủ dự án quyết định có chuyển thư mục state của task sang nơi khác để chạy lại từ đầu hay không. Với 004, việc đó khiến pilot gọi API lại.
 
 Controller ẩn output của container collector. Khi Discover hoặc collect lỗi, thông báo chỉ có exit code hoặc giai đoạn lỗi. Đối chiếu với [hướng dẫn collector](services/collector.md).
 
@@ -124,7 +138,7 @@ Controller ẩn output của container collector. Khi Discover hoặc collect l�
 |---|---|
 | 002 | Phát triển offline. Claude Code sửa collector, QA viết `tests/acceptance/task002_test.go` |
 | 003 | Như 002 với `task003_test.go`, thêm replay offline mọi cặp trong `WWDM_BRONZE` (mặc định `~/wwdm-collection/data/bronze`). `WWDM_LIMIT` giới hạn số cặp, `0` là tất cả. Hai giá trị được lưu ở lần `run` đầu, đổi biến sau đó không có tác dụng |
-| 004 | Kiểm tra Go và Docker, sau đó Discover shard `steam` và collect theo batch 1, 10 rồi phần còn thiếu, tới khi đủ 100 cặp hoặc hết 150 ID. Chạy lại không mạng để kiểm tra skipped và checksum. Patch chỉ chứa `reports/pilot.md` |
+| 004 | Kiểm tra Go và Docker, sau đó Discover theo `WWDM_SHARD` và collect theo batch 1, 10 rồi phần còn thiếu, tới khi đủ 100 cặp hoặc hết 150 ID. Chạy lại không mạng để kiểm tra skipped và checksum. Patch chỉ chứa `reports/pilot.md` |
 
 `check` và lần `run` đầu dừng nếu file đầu ra của task đã có trong repo. Vì vậy 002 và 003 hiện không chạy lại được trên `main`, đây là hành vi có chủ đích của controller. Với 004, controller chưa đo trực tiếp số GET và RPM, báo cáo phải ghi rõ giới hạn này.
 
