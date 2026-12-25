@@ -19,6 +19,6 @@
 | Tổng hợp | `RETEST` | NEEDS_EVIDENCE, chỉ QA làm lại |
 | Tổng hợp | `BLOCKED` | Cần chủ dự án xử lý, controller dừng |
 
-Controller chạy tối đa 4 vòng, gồm lần đầu và ba vòng sửa.
+Controller chạy tối đa `WWDM_MAX_ROUNDS` vòng, mặc định 4 vòng gồm lần đầu và ba vòng sửa.
 
 Claude Code và Antigravity có thể dùng checkout riêng. Không yêu cầu hai agent chỉnh chung task file. Lead cập nhật [board](../../tasks/README.md) sau khi nhận kết quả.

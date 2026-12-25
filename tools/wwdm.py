@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """python3 tools/wwdm.py {002,003,004} {check,run,status,resume,apply}
-002/003: offline development. 004: Docker pilot on steam. run/resume use live
-PUBG API for 004 only. Export PUBG_API_KEY in WSL. check never calls PUBG.
+002/003: offline development. 004: Docker pilot (default steam). run/resume use live
+PUBG API for 004 only. Set PUBG_API_KEY in .env or the shell. check never calls PUBG.
 Only apply changes your checkout. No stage/commit/branch change in your repo.
 State is per repository and task. Legacy scripts and states are untouched.
 """
 import argparse, tempfile, random, statistics, math
 from collections import Counter
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 import concurrent.futures as futures
 import fcntl, hashlib, json, os, re, shutil, signal, sqlite3, subprocess as sp
@@ -26,6 +27,76 @@ NET = """import socket,fcntl,struct,os,sys
 s=socket.socket()
 fcntl.ioctl(s,0x8914,struct.pack('16sh22x',b'lo',9))
 os.execvp(sys.argv[1],sys.argv[1:])"""
+@dataclass(frozen=True)
+class Settings:
+    """Non-secret settings only. These values are saved in the run checkpoint."""
+    max_rounds: int = 4
+    agent_timeout_sec: int = 2400
+    test_timeout_sec: int = 900
+    bronze: str = '~/wwdm-collection/data/bronze'
+    limit: int = 0
+    replay_batch: int = 20
+    pilot_dir: str = '~/wwdm-collection/pilot-004'
+    shard: str = 'steam'
+    seed: int = 4
+    workers: int = 2
+    docker_timeout_sec: int = 3600
+
+    @classmethod
+    def read(cls, env):
+        values = {}
+        for field in fields(cls):
+            name = 'WWDM_' + field.name.upper()
+            value = env.get(name) or str(field.default)
+            if field.type is int:
+                try:
+                    value = int(value)
+                except ValueError:
+                    raise RuntimeError(f'{name} phải là số nguyên.') from None
+                if field.name != 'seed':
+                    minimum = 0 if field.name == 'limit' else 1
+                    require(value >= minimum, f'{name} phải từ {minimum} trở lên.')
+            elif field.name == 'shard':
+                require(re.fullmatch('[A-Za-z0-9_-]+', value), 'WWDM_SHARD không hợp lệ.')
+            else:
+                require(value.strip(), f'{name} không được trống.')
+                value = str(Path(value).expanduser().resolve())
+            values[field.name] = value
+        return cls(**values)
+
+
+CONFIG_KEYS = {'WWDM_' + f.name.upper() for f in fields(Settings)} | {'PUBG_API_KEY'}
+config = Settings()
+
+
+def load_dotenv(path):
+    """Load only user-configurable controller settings. Shell values take priority."""
+    try:
+        lines = path.read_text(encoding='utf-8-sig').splitlines()
+    except FileNotFoundError:
+        return
+    except (OSError, UnicodeError):
+        raise RuntimeError('Không đọc được .env. Kiểm tra quyền đọc và mã hóa UTF-8.') from None
+
+    for number, line in enumerate(lines, 1):
+        name, sep, value = line.strip().removeprefix('export ').partition('=')
+        name = name.strip()
+        if name not in CONFIG_KEYS or name in os.environ:
+            continue
+        value = value.strip()
+        if not sep:
+            raise RuntimeError(f'.env dòng {number}: thiếu dấu = cho {name}.')
+        if value.startswith('#'):
+            continue
+        if value.startswith(("'", '"')):
+            value, end, tail = value[1:].partition(value[0])
+            if not end or (tail.strip() and not tail.lstrip().startswith('#')):
+                raise RuntimeError(f'.env dòng {number}: kiểm tra dấu nháy của {name}.')
+        else:
+            value = re.split(r'\s+#', value, maxsplit=1)[0].rstrip()
+        if value:
+            os.environ[name] = value
+
 def require(ok, msg):
     if not ok: raise RuntimeError(msg)
 def log(*a):
@@ -56,7 +127,7 @@ def offline(d,args,extra=None):
                    GOWORK='off',GOTOOLCHAIN='local',GOSUMDB='off',GOTELEMETRY='off')
         if extra: env.update(extra)
         p=sp.run(['unshare','-Urn',sys.executable,'-c',NET,*args],cwd=d,env=env,
-                 stdout=sp.PIPE,stderr=sp.STDOUT,timeout=900,stdin=sp.DEVNULL)
+                 stdout=sp.PIPE,stderr=sp.STDOUT,timeout=config.test_timeout_sec,stdin=sp.DEVNULL)
         return p.returncode,p.stdout.decode(errors='replace')
 def get(k):
     with LOCK:
@@ -96,7 +167,7 @@ def agent(key,tool,d,prompt):
     err=HOME/(key+'.stderr')
     with err.open('wb') as e:
         p=sp.Popen(cmd,cwd=d,env=ENV,stdin=sp.PIPE,stdout=sp.PIPE,stderr=e,start_new_session=True)
-        try: b=p.communicate(prompt.encode() if tool=='codex' else b'',timeout=2400)[0]
+        try: b=p.communicate(prompt.encode() if tool=='codex' else b'',timeout=config.agent_timeout_sec)[0]
         except BaseException:
             try: os.killpg(p.pid,signal.SIGKILL)
             except ProcessLookupError: pass
@@ -162,7 +233,7 @@ def testing(d,k):
     report(k,out)
     return good,trim(out,12000)
 def inputs():
-    cfg=get('inputs') or [str(Path(os.getenv('WWDM_BRONZE','~/wwdm-collection/data/bronze')).expanduser().resolve()),int(os.getenv('WWDM_LIMIT','0'))]
+    cfg=get('inputs') or [config.bronze,config.limit]
     root,limit=Path(cfg[0]),cfg[1]
     require(limit>=0 and all((root/x).is_dir() for x in ('matches','telemetry')),
             'Kiểm tra WWDM_BRONZE, cần matches/ và telemetry/ trong '+str(root))
@@ -180,8 +251,8 @@ def inputs():
 def replay(d,pairs):
     import tempfile
     reasons='MATCH_JSON MATCH_ID ASSET TELEMETRY_JSON EMPTY SIZE REDIRECT AUTH TIMEOUT WRITE CHECKSUM MANIFEST SUMMARY RERUN EXTRA_GET OTHER'.split()
-    for i in range(0,len(pairs),20):
-        batch=pairs[i:i+20]
+    for i in range(0,len(pairs),config.replay_batch):
+        batch=pairs[i:i+config.replay_batch]
         log('Replay',i+1,'→',i+len(batch),'/',len(pairs))
         with tempfile.TemporaryDirectory() as tmp:
             for p,t,rel in batch:
@@ -191,7 +262,7 @@ def replay(d,pairs):
                     shutil.copyfile(src,dst)
                     dst.chmod(0o400)
             try:
-                rc,out=offline(d,['go','test','-count=1','-v','-timeout=14m','-run','^TestLocalReplay003$','./cmd/collector'],
+                rc,out=offline(d,['go','test','-count=1','-v',f'-timeout={config.test_timeout_sec}s','-run','^TestLocalReplay003$','./cmd/collector'],
                                dict(WWDM_REPLAY=tmp,WWDM_LIMIT=str(len(batch))))
             except sp.TimeoutExpired:
                 return False,'Replay timeout. Check fake clock, retries and cancellation.'
@@ -217,7 +288,7 @@ never send a real request. Inject mock transport into actual production collecti
 for each pair, then rerun with fresh run ID and same temp storage, assert skipped and zero GETs.
 Assert first run complete, stored bytes and manifest checksums. Use t.TempDir per pair.
 Require exactly WWDM_LIMIT pairs, walk recursively, including flat layout (default shard steam).
-Each batch contains up to 20 pairs. Use fake clock and avoid sleeping. Avoid logging any raw errors.
+Batch size is set by the controller. Use fake clock and avoid sleeping. Avoid logging any raw errors.
 On success print exactly one standalone line via fmt.Printf("REPLAY_OK pairs=%d\\n", verified).
 On failure use t.Fatalf("REPLAY_FAIL reason=CHECKSUM") or another exact reason from:
 MATCH_JSON MATCH_ID ASSET TELEMETRY_JSON EMPTY SIZE REDIRECT AUTH TIMEOUT WRITE CHECKSUM
@@ -233,7 +304,8 @@ Keep existing tests. Standard library only. Sequential collection, injectable mo
 Explain QA entry points. End READY. Prior findings follow.
 """
 def call(*cmd,cap=False,env=ENV,cwd=ROOT):
-    p=sp.run(cmd,env=env,cwd=cwd,check=True,stdout=sp.PIPE if cap else None)
+    timeout = config.docker_timeout_sec if cmd[0] == 'docker' else None
+    p=sp.run(cmd,env=env,cwd=cwd,check=True,timeout=timeout,stdout=sp.PIPE if cap else None)
     return p.stdout.decode().strip() if cap else None
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def read(p):return json.loads(p.read_bytes())
@@ -248,7 +320,7 @@ def container(img,root,args,network=False,key=False):
     name='wwdm-'+os.urandom(8).hex()
     try:
         return sp.run([*cmd,'--name',name,img,*args,'--data-dir','/data'],env=env,
-                      stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=3600).returncode
+                      stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=config.docker_timeout_sec).returncode
     except (sp.TimeoutExpired,KeyboardInterrupt):
         sp.run(['docker','rm','-f',name],env=ENV,capture_output=True,timeout=20)
         raise
@@ -272,16 +344,16 @@ def build(R):
         img=iid.read_text().strip()
         data=Path(tmp)/'data';data.mkdir()
         (data/'ids.txt').write_text('m1\nm1\nm2\n')
-        rc=container(img,data,['discover','--ids','/data/ids.txt','--shard','steam','--run-id','smoke'])
+        rc=container(img,data,['discover','--ids','/data/ids.txt','--shard',config.shard,'--run-id','smoke'])
         require(rc==0,'Docker discover thất bại. Kiểm tra ENTRYPOINT, mount và UID trong services/collector.md.')
         require([x['match_id'] for x in rows(data/'runs/smoke/ids.jsonl')]==['m1','m2'],'Snapshot smoke sai.')
     print('PASS Go + Docker discover offline. Chưa gọi PUBG.')
     return img
 def verify(root,mid):
     bronze=root/'bronze'
-    def file(sub):return bronze/sub/'steam'/(mid+'.json')
+    def file(sub):return bronze/sub/config.shard/(mid+'.json')
     m=read(file('manifests'))
-    require(m['status']=='complete' and m['match_id']==mid and m['shard']=='steam','Manifest sai.')
+    require(m['status']=='complete' and m['match_id']==mid and m['shard']==config.shard,'Manifest sai.')
     paths=[file('matches'),file('telemetry')]
     for p,k in zip(paths,['match','telemetry']):
         require(p.stat().st_size==m[k+'_bytes'] and digest(p)==m[k+'_sha256'],'Checksum hoặc kích thước sai.')
@@ -297,19 +369,19 @@ def verify(root,mid):
 def pilot(img,base):
     """Reuse the snapshot and data root across interruptions, never rerun completed stages."""
     utc=get('utc') or save('utc',datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
-    root=Path.home()/'wwdm-collection'/'pilot-004'/utc
+    root=Path(config.pilot_dir)/utc
     require(not root.resolve().is_relative_to(ROOT),'Data root phải ngoài repo.')
     root.mkdir(parents=True,exist_ok=True)
     log('Pilot',root)
     save('pilot-dir',str(root))
-    seed=4
+    seed=config.seed
     def run_id(label):
         return label+'-'+os.urandom(6).hex()
     disc=get('discovery')
     if not disc:
-        require(os.getenv('PUBG_API_KEY','').strip(),'Hãy export PUBG_API_KEY trong WSL rồi resume.')
+        require(os.getenv('PUBG_API_KEY','').strip(),'Đặt PUBG_API_KEY trong .env hoặc shell rồi resume.')
         name=run_id('discover')
-        rc=container(img,root,['discover','--live','--shard','steam','--run-id',name],True,True)
+        rc=container(img,root,['discover','--live','--shard',config.shard,'--run-id',name],True,True)
         require(rc==0,f'Discover exit {rc}. Kiểm tra key, DNS, HTTPS và quota rồi resume.')
         path=root/'runs'/name/'ids.jsonl'
         disc=save('discovery',[name,digest(path)])
@@ -318,7 +390,7 @@ def pilot(img,base):
     items={}
     for row in rows(path):
         mid=row['match_id']
-        require(row['shard']=='steam' and re.fullmatch('[A-Za-z0-9_-]+',mid),'Sai ID hoặc shard.')
+        require(row['shard']==config.shard and re.fullmatch('[A-Za-z0-9_-]+',mid),'Sai ID hoặc shard.')
         items[mid]=row
     ids=sorted(items)
     random.Random(seed).shuffle(ids)
@@ -335,7 +407,7 @@ def pilot(img,base):
             path.write_text(''.join(json.dumps(items[x])+'\n' for x in batch))
             log(label,len(batch),'ID', 'online' if network else 'offline')
             start=time.monotonic()
-            rc=container(img,root,['collect','--snapshot','/data/'+path.name,'--run-id',name,'--workers','2'],network)
+            rc=container(img,root,['collect','--snapshot','/data/'+path.name,'--run-id',name,'--workers',str(config.workers)],network)
             seconds=round(time.monotonic()-start,3)
             require(rc in (0,1),f'Collect exit {rc}. Kiểm tra Docker, mount và CLI.')
         folder=root/'runs'/name
@@ -384,7 +456,7 @@ def pilot(img,base):
     sizes=sorted(v[0] for v in good.values())
     squad=sum(v[2] for v in good.values());hits=sum(v[3] for v in good.values())
     decision='GO' if len(good)==100 and hits else 'REDUCE_SCOPE'
-    evidence=dict(utc=utc,commit=base,shard='steam',seed=seed,workers=2,image=img,
+    evidence=dict(utc=utc,commit=base,shard=config.shard,seed=seed,workers=config.workers,image=img,
         available=len(ids),selected=tested,verified=len(good),reused=recovered,
         failed_by_stage=dict(errors),batches=facts,events=sum(v[1] for v in good.values()),
         squad=squad,squad_with_located_enemy_hit=hits,rerun_skipped=len(result),
@@ -409,7 +481,7 @@ def preflight():
     require(rc==0 and 'go version' in out,'Cần Go và unshare -Urn trong WSL. '+out[:250])
     for tool in ('claude','codex','agy'):
         call(tool,'--version')
-    if TASK=='004':log('PUBG_API_KEY', 'đã export' if os.getenv('PUBG_API_KEY') else 'chưa export, check vẫn chạy được')
+    if TASK=='004':log('PUBG_API_KEY', 'đã cấu hình' if os.getenv('PUBG_API_KEY', '').strip() else 'chưa cấu hình, check vẫn chạy được')
 
 def qa_code(d,new,k,old,feedback):
     staged=get(k+'-suite')
@@ -438,7 +510,7 @@ def execute(base,pairs=(),evidence=None):
     prev=ROOT;sha=base;old='';feedback='';mode='FIX'
     pilot_task=TASK=='004'
     facts=json.dumps(evidence,ensure_ascii=False,indent=2) if pilot_task else ''
-    for i in range(1,5):
+    for i in range(1,config.max_rounds+1):
         k='r'+str(i)
         impl=get(k+'-dev')
         if not impl:
@@ -534,17 +606,26 @@ Controller evidence: {proof}""")
             log(f'APPROVE · python3 tools/wwdm.py {TASK} apply')
             return
         prev,sha,feedback,mode=d,new,trim(final,7000),final.splitlines()[-1]
-    raise RuntimeError('Đã hết 4 vòng. Xem r4-lead.txt.')
+    raise RuntimeError(f'Đã hết {config.max_rounds} vòng. Xem r{config.max_rounds}-lead.txt.')
 
 def patch_path():return HOME/f'TASK-{TASK}.patch'
 
 def dispatch(op):
+    global config
     base=get('base');approved=get('approved')
+    if base and op != 'check':
+        # Legacy runs used fixed defaults and stored replay inputs separately.
+        saved = get('settings')
+        config = Settings(**saved) if saved else Settings.read({})
+    elif op in ('check', 'run'):
+        config = Settings.read(os.environ)
+    if TASK == '004' and op in ('check', 'run', 'resume'):
+        require(not Path(config.pilot_dir).is_relative_to(ROOT), 'WWDM_PILOT_DIR phải ngoài repo.')
     if op=='status':
         print('HEAD ban đầu',base,'· branch',get('branch'))
         for key in ['phase','pilot-dir','evidence','replay-proof','approved','applied','error']:
             if get(key):print(key,get(key))
-        for i in range(1,5):
+        for i in range(1,config.max_rounds+1):
             k='r'+str(i)
             completed=[x for x in ('dev','review','suite','qa','replay','lead') if get(k+'-'+x)]
             started=[x for x in ('dev','review','design','qa','lead') if get(k+'-'+x+'-started') and not get(k+'-'+x+'-finished')]
@@ -572,6 +653,7 @@ def dispatch(op):
     preflight()
     current=head(ROOT)
     if op!='check' and not base:
+        save('settings', asdict(config))
         base=current;save('branch',git(ROOT,'branch','--show-current'));save('base',base)
     pairs=[];evidence=get('evidence')
     if TASK=='003':
@@ -596,10 +678,10 @@ def dispatch(op):
     if TASK=='004':
         if not evidence:
             save('phase','PILOT')
-            require(get('discovery') or os.getenv('PUBG_API_KEY','').strip(),'Chưa export PUBG_API_KEY. Dùng resume sau khi export.')
+            require(get('discovery') or os.getenv('PUBG_API_KEY','').strip(),'Đặt PUBG_API_KEY trong .env hoặc shell rồi resume.')
             call('docker','info','--format','{{.ServerVersion}}')
             img=get('image')
-            if sp.run(['docker','image','inspect',img],env=ENV,capture_output=True).returncode:
+            if sp.run(['docker','image','inspect',img],env=ENV,capture_output=True,timeout=config.docker_timeout_sec).returncode:
                 with tempfile.TemporaryDirectory(dir=HOME) as tmp:
                     d=Path(tmp)/'baseline';clone(ROOT,d,current)
                     require(build(d)==img,'Image thay đổi. Kiểm tra lại Docker image gốc.')
@@ -619,6 +701,8 @@ def main():
     TASK=args.task
     QA='reports/pilot.md' if TASK=='004' else f'tests/acceptance/task{TASK}_test.go'
     require(git(ROOT,'rev-parse','--show-toplevel')==str(ROOT),'Chạy từ root repo.')
+    if args.command in ('check', 'run', 'resume'):
+        load_dotenv(ROOT / '.env')
     HOME=Path.home()/'.local/state/wwdm'/hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:12]/TASK
     require(not HOME.is_relative_to(ROOT),'State phải ngoài repo.')
     HOME.mkdir(parents=True,exist_ok=True);log('State',HOME)
