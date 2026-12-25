@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -21,11 +22,14 @@ const (
 type mockTransport struct {
 	bodies   map[string]string
 	status   int
+	mu       sync.Mutex // collect sends requests from several workers
 	requests []*http.Request
 }
 
 func (m *mockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	m.mu.Lock()
 	m.requests = append(m.requests, req)
+	m.mu.Unlock()
 	body, ok := m.bodies[req.URL.String()]
 	if !ok {
 		return nil, errors.New("unexpected URL")
@@ -259,6 +263,8 @@ func TestCollectRejectsBadArguments(t *testing.T) {
 		"no run ID":        {[]string{"--snapshot", bad}, exitUsage},
 		"unsafe run ID":    {[]string{"--snapshot", bad, "--run-id", "../demo"}, exitUsage},
 		"zero limit":       {[]string{"--snapshot", bad, "--run-id", "demo", "--max-body-bytes", "0"}, exitUsage},
+		"zero workers":     {[]string{"--snapshot", bad, "--run-id", "demo", "--workers", "0"}, exitUsage},
+		"negative timeout": {[]string{"--snapshot", bad, "--run-id", "demo", "--timeout", "-1s"}, exitUsage},
 		"extra argument":   {[]string{"--snapshot", bad, "--run-id", "demo", "x"}, exitUsage},
 		"missing snapshot": {[]string{"--snapshot", bad + ".missing", "--run-id", "demo"}, exitError},
 		"bad snapshot":     {[]string{"--snapshot", bad, "--run-id", "demo"}, exitError},

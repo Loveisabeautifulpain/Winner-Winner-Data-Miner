@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/discovery"
+	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/storage"
 )
 
 // Outcomes recorded in results.jsonl.
 const (
 	OutcomeComplete = "complete"
 	OutcomeFailed   = "failed"
+	OutcomeSkipped  = "skipped" // the pair was already good; only internal/collector reports it
 )
 
 // ErrResultsExist is returned when the run already has a results.jsonl.
@@ -41,6 +43,8 @@ type Result struct {
 // the next match continues. A storage failure or a canceled ctx stops the run
 // and returns the results so far; the match interrupted by ctx has no result.
 //
+// Collect neither retries nor writes manifests. The CLI uses collector.Run.
+//
 // dataDir is trusted, as in discovery.WriteSnapshot. Directories inside it
 // must not be symlinks.
 func Collect(ctx context.Context, client *Client, records []discovery.Record, dataDir, runID string) (results []Result, err error) {
@@ -59,12 +63,12 @@ func Collect(ctx context.Context, client *Client, records []discovery.Record, da
 	// Find local problems before the first request.
 	for _, r := range records {
 		for _, kind := range []string{"matches", "telemetry"} {
-			if err := ensureDir(dataDir, "bronze", kind, r.Shard); err != nil {
+			if err := storage.EnsureDir(dataDir, "bronze", kind, r.Shard); err != nil {
 				return nil, err
 			}
 		}
 	}
-	if err := ensureDir(dataDir, "runs", runID); err != nil {
+	if err := storage.EnsureDir(dataDir, "runs", runID); err != nil {
 		return nil, err
 	}
 	out, err := os.OpenFile(ResultsPath(dataDir, runID), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
@@ -248,27 +252,4 @@ func writeSynced(path string, data []byte) error {
 		err = file.Sync()
 	}
 	return errors.Join(err, file.Close())
-}
-
-// ensureDir creates root/parts... and requires every part to be a real
-// directory, so a symlink inside the data root cannot redirect writes.
-func ensureDir(root string, parts ...string) error {
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return fmt.Errorf("create data root: %w", err)
-	}
-	dir := root
-	for _, part := range parts {
-		dir = filepath.Join(dir, part)
-		if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("create directory: %w", err)
-		}
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return fmt.Errorf("check directory: %w", err)
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("%s is a symlink or a file, want a real directory", dir)
-		}
-	}
-	return nil
 }

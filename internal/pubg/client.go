@@ -1,8 +1,8 @@
 // Package pubg reads matches from the PUBG API and stores them as Bronze files.
 //
 // The API key lives only in SamplesClient. Client, which fetches matches and
-// telemetry, never sees it. Every request is made once: retries and rate
-// limiting are not part of this package yet.
+// telemetry, never sees it. Every request is made once: retries, rate limiting
+// and concurrency belong to internal/collector.
 package pubg
 
 import (
@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/discovery"
+	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/limiter"
 )
 
 const (
@@ -74,7 +75,20 @@ type Error struct {
 	Stage  string
 	Reason string
 	Detail string // optional, safe to print
-	cause  error  // context.Canceled, context.DeadlineExceeded or nil
+	// RetryAt is when a 429 response allows the next attempt, zero if unknown.
+	RetryAt time.Time
+	status  int   // HTTP status other than 200, or 0
+	cause   error // context.Canceled, context.DeadlineExceeded or nil
+}
+
+// Transient reports whether the same request may succeed later: 429, 5xx, a
+// timeout or a broken connection.
+func (e *Error) Transient() bool {
+	switch e.Reason {
+	case ReasonRateLimited, ReasonNetwork, ReasonTimeout, ReasonTruncated:
+		return true
+	}
+	return e.status >= 500
 }
 
 func (e *Error) Error() string {
@@ -93,6 +107,13 @@ type Options struct {
 	Transport    http.RoundTripper // nil means http.DefaultTransport; tests inject a mock
 	MaxBodyBytes int64             // limit after decompression; <= 0 means DefaultMaxBodyBytes
 	Timeout      time.Duration     // per request; <= 0 means DefaultTimeout
+	Now          func() time.Time  // for Error.RetryAt; nil means time.Now
+	// OnResponse, if set, is called once for every request sent, with the
+	// response headers, or with nil if there was no response.
+	OnResponse func(http.Header)
+	// OnRateLimited, if set, is called for every 429, before OnResponse, with
+	// the same time as Error.RetryAt.
+	OnRateLimited func(retryAt time.Time)
 }
 
 // Payload is a validated response body after decompression. DownloadedBytes
@@ -181,12 +202,22 @@ func (c *Client) Match(ctx context.Context, shard, matchID string) (payload Payl
 	if err != nil {
 		return payload, "", err
 	}
-	telemetryURL, reason := resolveTelemetryURL(payload.Body, shard, matchID)
-	if reason != "" {
+	telemetryURL, err = CheckMatch(payload.Body, shard, matchID)
+	if err != nil {
 		payload.Body = nil
-		return payload, "", &Error{Stage: StageMatch, Reason: reason}
+		return payload, "", err
 	}
 	return payload, telemetryURL, nil
+}
+
+// CheckMatch validates a match document as Match does and returns its telemetry
+// URL. The URL may be signed: do not log it.
+func CheckMatch(raw []byte, shard, matchID string) (telemetryURL string, err error) {
+	telemetryURL, reason := resolveTelemetryURL(raw, shard, matchID)
+	if reason != "" {
+		return "", &Error{Stage: StageMatch, Reason: reason}
+	}
+	return telemetryURL, nil
 }
 
 // Telemetry fetches the event array at a URL returned by Match.
@@ -198,11 +229,19 @@ func (c *Client) Telemetry(ctx context.Context, telemetryURL string) (Payload, e
 	if err != nil {
 		return payload, err
 	}
-	if reason := checkTelemetry(payload.Body); reason != "" {
+	if err := CheckTelemetry(payload.Body); err != nil {
 		payload.Body = nil
-		return payload, &Error{Stage: StageTelemetry, Reason: reason}
+		return payload, err
 	}
 	return payload, nil
+}
+
+// CheckTelemetry validates an event array as Telemetry does.
+func CheckTelemetry(raw []byte) error {
+	if reason := checkTelemetry(raw); reason != "" {
+		return &Error{Stage: StageTelemetry, Reason: reason}
+	}
+	return nil
 }
 
 var errRedirect = errors.New("redirect refused")
@@ -221,8 +260,11 @@ func isPlainHTTPS(u *url.URL) bool {
 }
 
 type fetcher struct {
-	http    *http.Client
-	maxBody int64
+	http          *http.Client
+	maxBody       int64
+	now           func() time.Time
+	onResponse    func(http.Header)
+	onRateLimited func(time.Time)
 }
 
 func newFetcher(opts Options, redirect func(*http.Request, []*http.Request) error) fetcher {
@@ -232,9 +274,21 @@ func newFetcher(opts Options, redirect func(*http.Request, []*http.Request) erro
 	if opts.Timeout <= 0 {
 		opts.Timeout = DefaultTimeout
 	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.OnResponse == nil {
+		opts.OnResponse = func(http.Header) {}
+	}
+	if opts.OnRateLimited == nil {
+		opts.OnRateLimited = func(time.Time) {}
+	}
 	return fetcher{
-		http:    &http.Client{Transport: opts.Transport, Timeout: opts.Timeout, CheckRedirect: redirect},
-		maxBody: opts.MaxBodyBytes,
+		http:          &http.Client{Transport: opts.Transport, Timeout: opts.Timeout, CheckRedirect: redirect},
+		maxBody:       opts.MaxBodyBytes,
+		now:           opts.Now,
+		onResponse:    opts.OnResponse,
+		onRateLimited: opts.OnRateLimited,
 	}
 }
 
@@ -253,17 +307,25 @@ func (f fetcher) get(ctx context.Context, stage, target, key string) (Payload, e
 	}
 	resp, err := f.http.Do(req)
 	if err != nil {
+		f.onResponse(nil)
 		return Payload{}, transportError(stage, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Payload{}, statusError(stage, resp.StatusCode)
+		e := statusError(stage, resp.StatusCode)
+		if e.Reason == ReasonRateLimited {
+			e.RetryAt = limiter.RetryAt(resp.Header, f.now())
+			f.onRateLimited(e.RetryAt)
+		}
+		f.onResponse(resp.Header)
+		return Payload{}, e
 	}
+	f.onResponse(resp.Header)
 	return f.readBody(stage, resp)
 }
 
-func statusError(stage string, status int) error {
-	e := &Error{Stage: stage, Reason: fmt.Sprintf("http_%d", status)}
+func statusError(stage string, status int) *Error {
+	e := &Error{Stage: stage, Reason: fmt.Sprintf("http_%d", status), status: status}
 	switch {
 	case status == http.StatusTooManyRequests:
 		e.Reason = ReasonRateLimited

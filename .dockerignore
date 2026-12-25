@@ -1,0 +1,9 @@
+# Only the sources needed by the build. Keys and data never enter the context.
+*
+!go.mod
+!cmd
+!internal
+**/*_test.go
+**/.env*
+**/*.key
+**/*.pem
