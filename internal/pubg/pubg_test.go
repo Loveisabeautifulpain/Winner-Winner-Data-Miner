@@ -144,6 +144,35 @@ func TestSamplesFailures(t *testing.T) {
 	}
 }
 
+func TestResponseHooks(t *testing.T) {
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	for name, tt := range map[string]struct {
+		opts Options
+		want []string
+	}{
+		"200":       {ok(samplesBody, "X-Test", "a"), []string{"response a"}},
+		"bad body":  {ok("{", "X-Test", "b"), []string{"response b"}},
+		"503":       {always(func() *http.Response { return respond(503, "", "X-Test", "c") }), []string{"response c"}},
+		"429":       {always(func() *http.Response { return respond(429, "", "X-Test", "d", "Retry-After", "30") }), []string{"limited 30s", "response d"}},
+		"transport": {Options{Transport: roundTripper(func(*http.Request) (*http.Response, error) { return nil, errors.New("synthetic") })}, []string{"no response"}},
+	} {
+		var got []string
+		tt.opts.Now = func() time.Time { return now }
+		tt.opts.OnRateLimited = func(at time.Time) { got = append(got, "limited "+at.Sub(now).String()) }
+		tt.opts.OnResponse = func(h http.Header) {
+			if h == nil {
+				got = append(got, "no response")
+			} else {
+				got = append(got, "response "+h.Get("X-Test"))
+			}
+		}
+		_, _ = samples(t, tt.opts) // the errors are covered by TestSamplesFailures
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
 func TestSamplesRefusesRedirects(t *testing.T) {
 	for _, target := range []string{"https://example.invalid/x", "https://api.pubg.com/x", "https://cdn.api.pubg.com/x", "/relative"} {
 		requests := 0

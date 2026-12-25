@@ -5,10 +5,10 @@ CLI Go, cần Go từ 1.22. Chạy mọi lệnh từ root của repo.
 | Lệnh | Mạng | API key |
 |---|---|---|
 | `discover --input` hoặc `--ids` | Không | Không |
-| `discover --live` | 1 GET tới Samples | `PUBG_API_KEY` |
-| `collect` | 2 GET mỗi trận | Không |
+| `discover --live` | 1 GET tới Samples, tối đa 3 khi phải thử lại | `PUBG_API_KEY` |
+| `collect` | 2 GET mỗi trận mới, 0 với cặp đã tốt, chưa tính thử lại | Không |
 
-Chưa có limiter, retry, manifest, summary hay bỏ qua cặp đã có (TASK-003). Chưa chạy live ngoài một task live được giao.
+Chỉ chạy **một tiến trình cho mỗi data root**. Lệnh không tự khóa data root. Chưa chạy live ngoài một task live được giao.
 
 ## discover
 
@@ -37,19 +37,44 @@ Exit code: `0` thành công, `1` lỗi đọc input, dữ liệu hoặc ghi file
 
 ## collect
 
-Tải tuần tự match và telemetry cho từng ID trong snapshot.
+Tải match và telemetry của các ID trong snapshot bằng một nhóm worker. Muốn chạy lại hoặc chạy tiếp thì dùng cùng snapshot với `--run-id` mới.
 
 | Cờ | Ý nghĩa |
 |---|---|
 | `--snapshot` | Bắt buộc, file `ids.jsonl` do `discover` tạo |
 | `--run-id` | Bắt buộc. Có thể trùng run của `discover`, nhưng run đó chưa được có `results.jsonl` |
 | `--data-dir` | Data root, mặc định `data` |
+| `--workers` | Số trận xử lý cùng lúc, mặc định 2. Mỗi worker giữ trọn một match và một telemetry trong RAM |
+| `--timeout` | Giới hạn mỗi lần thử của một request, mặc định `60s` |
 | `--max-body-bytes` | Giới hạn một body sau giải nén, mặc định 268435456 (256 MiB) |
 
-- Trận hợp lệ được ghi tại `bronze/matches/{shard}/{match_id}.json` và `bronze/telemetry/{shard}/{match_id}.json`, đúng byte sau giải nén. Chỉ ghi khi cả hai file đã qua kiểm tra.
-- Cặp cũ cùng khóa được thay cùng nhau: ghi tạm hai file mới, dời hai file cũ sang thư mục tạm, rồi đưa hai file mới vào. Bước nào lỗi thì cặp cũ được khôi phục. Nếu không xóa hay ghi đè được match mới, telemetry cũ được giữ trong thư mục tạm thay vì đưa về, và thông báo lỗi nêu vị trí bản cũ. Trong lúc thay, một hoặc cả hai file có thể vắng mặt trong chốc lát, nhưng file mới không bao giờ đi cùng file cũ.
-- Thư mục tạm là `bronze/{matches,telemetry}/{shard}/.tmp-*`. Nếu tiến trình bị kill giữa chừng hoặc khôi phục thất bại, file `old` trong đó là bản cũ duy nhất. Kiểm tra và chép lại trước khi xóa.
-- Mỗi khóa `(shard, match_id)` có một dòng trong `runs/{run_id}/results.jsonl` với `stage` và `reason`. Lỗi tải một trận không dừng các trận sau. Lỗi ghi đĩa dừng cả lần chạy.
+### Lưu trữ và phục hồi
+
+- Trận hợp lệ gồm `bronze/matches/{shard}/{match_id}.json`, `bronze/telemetry/{shard}/{match_id}.json` (đúng byte sau giải nén) và `bronze/manifests/{shard}/{match_id}.json`. Chỉ thay file khi mọi phần cần tải đã qua kiểm tra.
+- Mỗi file được ghi tạm, sync rồi rename, theo thứ tự telemetry, match, manifest.
+- Có manifest hợp lệ: phần nào khớp size và SHA-256 thì giữ, phần hỏng hoặc thiếu mới tải lại. Nếu match tải lại khác checksum cũ, telemetry cũng được tải lại để không ghép hai phiên bản.
+- Manifest chỉ hợp lệ khi đủ trường, gồm `fetched_at` và `telemetry_verification` bằng `asset_link`. Checksum đúng nhưng thiếu một trong hai vẫn coi như không có manifest.
+- Không có manifest hợp lệ (crash trước bước cuối, manifest thiếu trường, hoặc dữ liệu từ TASK-002): match được kiểm tra nội dung như khi tải, còn tốt thì giữ. Telemetry luôn được tải lại qua asset của match, kể cả khi file có sẵn hợp lệ, vì nội dung và tên file không chứng minh nó thuộc trận nào. Dữ liệu từ TASK-002 vì vậy tốn 1 GET mỗi trận ở lần chạy đầu.
+- `fetched_at` là lúc hoàn tất cặp. `telemetry_verification` là `asset_link`: telemetry gắn với trận qua tham chiếu asset trong match, chưa đối chiếu ID bên trong telemetry.
+- File `bronze/*/{shard}/.tmp-*` còn sót sau khi bị kill có thể xóa khi không có collector nào chạy. Riêng **thư mục** `.tmp-*` do bản TASK-002 để lại có thể chứa file `old` là bản cũ duy nhất, cần kiểm tra trước khi xóa.
+
+### Thử lại và quota
+
+- Mỗi request có tối đa 3 lần thử. 5xx, lỗi mạng, timeout và body bị cắt giữa chừng chờ 1 rồi 2 giây, cộng 0–500 ms ngẫu nhiên.
+- 429 chờ tới mốc muộn hơn giữa `Retry-After` và `X-RateLimit-Reset`, thiếu cả hai thì 60 giây. Nếu phải chờ hơn 1 giờ, request thất bại với `rate_limited` thay vì gửi sớm.
+- Lỗi khác không thử lại.
+- Samples dùng limiter 10 request trong cửa sổ trượt 60 giây, giảm theo `X-RateLimit-*` nếu server báo thấp hơn. Mỗi mức remaining có hiệu lực tới đúng mốc reset của nó, nên phản hồi đến sai thứ tự không mở quota sớm. Mức limit thấp cũng được giữ tới mốc reset trong cùng phản hồi, hoặc 60 giây nếu thiếu reset, dù phản hồi đến sau báo cao hơn. Hết hạn thì dùng mức server báo gần nhất.
+- Lượt Samples đã gửi nhưng chưa có phản hồi được trừ khỏi remaining, vì server có thể chưa tính nó. Lượt kết thúc không có remaining dùng được (lỗi mạng, thiếu header) cũng bị trừ cho tới khi không còn lượt nào chờ. Cách tính này có thể chờ tới reset dù server còn quota, nhưng không vượt quota.
+- 429 trên Samples chặn mọi request dùng chung `collector.Samples` tới mốc chờ nêu trên, kể cả khi request nhận 429 bị hủy, hết lượt thử hoặc bị từ chối vì phải chờ hơn 1 giờ. Request khác chờ hết thời hạn đó hoặc tới khi context bị hủy.
+- Limiter nằm trong một tiến trình: gọi `discover --live` nhiều lần liên tiếp không chia sẻ quota. Match và telemetry không tính quota nên chỉ bị giới hạn bởi số worker.
+
+### Kết quả
+
+- `runs/{run_id}/results.jsonl` có một dòng cho mỗi khóa `(shard, match_id)` đã kết thúc, theo thứ tự hoàn thành. `attempts` bằng 1 cộng số lần thử lại của cả trận, bằng 0 nếu không cần GET. Mỗi dòng được sync trước khi tính vào summary.
+- Không ghi hoặc sync được một dòng thì run ngừng nhận trận mới, cắt bỏ dòng lỗi và exit `1`. Trận chưa lưu được kết quả tính là `pending`, dù cặp file có thể đã nằm trong Bronze. Lần chạy sau sẽ skip cặp đó.
+- `runs/{run_id}/summary.json` có `attempted = complete + failed` và `unique_ids = attempted + skipped + pending`. `complete` gồm cặp mới và cặp vừa sửa, `skipped` là cặp đã tốt từ trước. Kèm `retries`, `duration_ms`, `downloaded_bytes`, `failed_by_stage`.
+- Lỗi tải một trận không dừng các trận khác. Lỗi ghi đĩa ngừng nhận trận mới, trận đang tải vẫn chạy xong, phần còn lại là `pending`.
+- Ctrl-C hoặc SIGTERM hủy cả request lẫn thời gian chờ, trận dở dang là `pending`, summary vẫn được ghi. Nhấn lần hai để dừng ngay. Nếu bị kill hẳn thì run đó không có summary.
 - Một dòng snapshot sai làm cả lệnh thất bại trước khi gọi mạng. Lỗi nêu số dòng, tên trường và nguyên nhân, không in giá trị.
 - Thư mục con trong data root không được là symlink.
 - File Bronze có quyền `0600`.
@@ -57,7 +82,7 @@ Tải tuần tự match và telemetry cho từng ID trong snapshot.
 | Reason | Ý nghĩa |
 |---|---|
 | `unavailable`, `rate_limited`, `http_<mã>` | Match trả 404, bị 429, hoặc mã HTTP khác 200 |
-| `network_error`, `timeout`, `canceled`, `redirect_refused` | Lỗi kết nối, quá 60 giây, bị hủy, hoặc redirect không an toàn |
+| `network_error`, `timeout`, `canceled`, `redirect_refused` | Lỗi kết nối, quá `--timeout`, bị hủy, hoặc redirect không an toàn |
 | `body_truncated`, `body_corrupt`, `body_too_large`, `unsupported_encoding` | Body cụt, gzip hỏng, vượt giới hạn, encoding lạ |
 | `invalid_json`, `invalid_schema` | Không phải JSON (match và telemetry còn phải là UTF-8 hợp lệ) hoặc sai cấu trúc, gồm tham chiếu asset có ID null, rỗng hoặc toàn khoảng trắng |
 | `match_id_mismatch`, `shard_mismatch` | Response không thuộc trận hoặc shard yêu cầu |
@@ -67,7 +92,27 @@ Tải tuần tự match và telemetry cho từng ID trong snapshot.
 
 Samples dùng thêm `unauthorized` cho 401 và 403.
 
-Exit code của `collect`: `0` khi mọi trận complete, `1` khi có trận failed hoặc lỗi chạy, `2` sai tham số.
+Exit code của `collect`: `0` khi mọi trận complete hoặc skipped, `1` khi có trận failed, pending hoặc lỗi chạy, `2` sai tham số.
+
+## Docker
+
+Image không chứa key hay dữ liệu, `.dockerignore` chỉ cho mã nguồn vào build context. Mount data root vào `/data`. `--user` giúp file thuộc về người dùng hiện tại vì Bronze có quyền `0600`.
+
+```sh
+docker build -t wwdm-collector --build-arg VERSION="$(git rev-parse HEAD)" .
+mkdir -p data
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/data" wwdm-collector \
+  collect --snapshot /data/runs/demo/ids.jsonl --run-id demo-collect
+```
+
+Chỉ `discover --live` cần key. Export `PUBG_API_KEY` trong shell rồi truyền **tên biến**, không ghi giá trị vào lệnh, Dockerfile hay `--build-arg`:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -e PUBG_API_KEY -v "$PWD/data:/data" wwdm-collector \
+  discover --live --shard steam --run-id live1
+```
+
+`docker stop` gửi SIGTERM nên summary vẫn được ghi.
 
 ## Bảo vệ key
 
@@ -75,12 +120,25 @@ Key chỉ nằm trong client gọi Samples. Client này từ chối mọi redire
 
 ## Kiểm tra
 
-Test dùng `http.RoundTripper` giả qua `pubg.Options.Transport`, không gọi host thật.
+Test dùng `http.RoundTripper` giả qua `collector.Options.Transport` hoặc `pubg.Options.Transport`, không gọi host thật. `collector.Options` còn nhận `Clock` (interface `limiter.Clock`) và `Jitter` để test không phải chờ thật, `CreateResults` để giả lập lỗi ghi `results.jsonl`.
 
 ```sh
 go test ./...
 go test -race ./...
 ```
+
+### Replay offline
+
+`TestLocalReplay003` đưa body đã lưu qua lệnh `collect` với transport giả, kiểm tra byte, manifest và summary, rồi chạy lại với run ID mới và yêu cầu skipped, 0 GET. Test bị skip nếu không đặt `WWDM_REPLAY`.
+
+```sh
+WWDM_REPLAY=/path/to/bronze WWDM_LIMIT=10 go test -count=1 -v -run '^TestLocalReplay003$' ./cmd/collector
+```
+
+- `WWDM_REPLAY` chứa `matches/` và `telemetry/` với cùng đường dẫn con `[shard/]<id>.json`. Không có thư mục shard thì dùng `steam`. File chỉ được đọc.
+- `WWDM_LIMIT` phải bằng đúng số cặp trong thư mục. File không có cặp được bỏ qua.
+- Mỗi file bị giới hạn 256 MiB, cả trước và sau giải nén. Vượt ngưỡng trả mã `SIZE`.
+- Thành công in `REPLAY_OK pairs=N`, thất bại in `REPLAY_FAIL reason=MÃ`. Output không chứa ID, đường dẫn, URL hay payload.
 
 ## Smoke test
 
