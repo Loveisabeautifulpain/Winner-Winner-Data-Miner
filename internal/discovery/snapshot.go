@@ -17,6 +17,11 @@ var ErrRunExists = errors.New("run ID already exists")
 // returns that path. The run directory is staged beside its destination and
 // renamed into place, so readers see a complete snapshot or none, and an
 // existing run is never overwritten.
+//
+// dataDir is the trusted storage boundary and may itself be a symlink. A runs
+// entry inside it that is a symlink is rejected, so it cannot redirect writes
+// elsewhere. The check is by path, not by open handle: it does not defend
+// against another process that swaps directories while a snapshot is written.
 func WriteSnapshot(dataDir, runID string, records []Record) (path string, err error) {
 	if err := ValidateComponent("run ID", runID); err != nil {
 		return "", err
@@ -37,11 +42,18 @@ func WriteSnapshot(dataDir, runID string, records []Record) (path string, err er
 
 	runsDir := filepath.Join(dataDir, "runs")
 	runDir := filepath.Join(runsDir, runID)
+	if err := checkRunsDir(runsDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
 	if err := checkAbsent(runDir); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(runsDir, 0o755); err != nil {
 		return "", fmt.Errorf("create runs directory: %w", err)
+	}
+	// MkdirAll accepts a symlink to a directory, so check what is there now.
+	if err := checkRunsDir(runsDir); err != nil {
+		return "", err
 	}
 
 	// A dot is not allowed in run IDs, so staging can never shadow a run.
@@ -71,6 +83,21 @@ func WriteSnapshot(dataDir, runID string, records []Record) (path string, err er
 		return "", fmt.Errorf("publish snapshot: %w", err)
 	}
 	return filepath.Join(runDir, "ids.jsonl"), nil
+}
+
+// checkRunsDir requires runsDir to be a real directory, not a symlink to one.
+func checkRunsDir(runsDir string) error {
+	info, err := os.Lstat(runsDir)
+	if err != nil {
+		return fmt.Errorf("check runs directory: %w", err)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("runs directory %s is a symlink; refusing to write outside the data root", runsDir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("runs path %s is not a directory", runsDir)
+	}
+	return nil
 }
 
 func checkAbsent(runDir string) error {

@@ -4,7 +4,6 @@ package discovery
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -42,38 +41,80 @@ func ValidateComponent(name, value string) error {
 
 // ParseSamples extracts match IDs, in order and with duplicates, from a
 // JSON:API Samples document. An empty matches array is valid; a missing or
-// null one is not.
+// null one is not. Field names are matched exactly, including case, and
+// unrelated fields are ignored.
 func ParseSamples(raw []byte) ([]string, error) {
-	var doc struct {
-		Data *struct {
-			Relationships struct {
-				Matches *struct {
-					Data *[]struct {
-						Type string `json:"type"`
-						ID   string `json:"id"`
-					} `json:"data"`
-				} `json:"matches"`
-			} `json:"relationships"`
-		} `json:"data"`
+	if !json.Valid(raw) {
+		// Unmarshal reports where the syntax error is.
+		return nil, fmt.Errorf("invalid samples JSON: %w", json.Unmarshal(raw, new(any)))
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("invalid samples JSON: %w", err)
+	node := json.RawMessage(raw)
+	path := ""
+	for _, name := range []string{"data", "relationships", "matches", "data"} {
+		path = strings.TrimPrefix(path+"."+name, ".")
+		var err error
+		if node, err = field(node, name); err != nil {
+			return nil, fmt.Errorf("invalid samples JSON: %s: %w", path, err)
+		}
 	}
-	if doc.Data == nil || doc.Data.Relationships.Matches == nil || doc.Data.Relationships.Matches.Data == nil {
-		return nil, errors.New("samples JSON has no data.relationships.matches.data array")
+	var matches []json.RawMessage
+	if err := json.Unmarshal(node, &matches); err != nil {
+		return nil, fmt.Errorf("invalid samples JSON: %s: %w", path, err)
 	}
-	matches := *doc.Data.Relationships.Matches.Data
+	if matches == nil {
+		return nil, fmt.Errorf("invalid samples JSON: %s is null, want an array", path)
+	}
+
 	ids := make([]string, 0, len(matches))
 	for i, m := range matches {
-		if m.Type != "match" {
-			return nil, fmt.Errorf("matches.data[%d]: type is %q, want \"match\"", i, m.Type)
-		}
-		if err := ValidateComponent("match ID", m.ID); err != nil {
+		id, err := parseMatch(m)
+		if err != nil {
 			return nil, fmt.Errorf("matches.data[%d]: %w", i, err)
 		}
-		ids = append(ids, m.ID)
+		ids = append(ids, id)
 	}
 	return ids, nil
+}
+
+func parseMatch(raw json.RawMessage) (string, error) {
+	typ, err := stringField(raw, "type")
+	if err != nil {
+		return "", err
+	}
+	if typ != "match" {
+		return "", fmt.Errorf("type is %q, want \"match\"", typ)
+	}
+	id, err := stringField(raw, "id")
+	if err != nil {
+		return "", err
+	}
+	return id, ValidateComponent("match ID", id)
+}
+
+// field returns the member of a JSON object whose name is exactly name.
+// Decoding into a struct would also accept names that differ only in case.
+func field(object json.RawMessage, name string) (json.RawMessage, error) {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(object, &members); err != nil {
+		return nil, err
+	}
+	value, ok := members[name]
+	if !ok {
+		return nil, fmt.Errorf("missing field %q", name)
+	}
+	return value, nil
+}
+
+func stringField(object json.RawMessage, name string) (string, error) {
+	raw, err := field(object, name)
+	if err != nil {
+		return "", err
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", fmt.Errorf("field %q: %w", name, err)
+	}
+	return value, nil
 }
 
 // ParseIDs reads one match ID per line, in order and with duplicates.

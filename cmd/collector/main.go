@@ -44,7 +44,14 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		return exitUsage
 	}
 
-	if err := checkArgs(flags.Args(), *shard, *runID, *input, *idsFile, *dataDir); err != nil {
+	// Presence, not value, decides which source was chosen: --input= counts.
+	given := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	err := checkInputs(given["input"], given["ids"], *input, *idsFile)
+	if err == nil {
+		err = checkArgs(flags.Args(), *shard, *runID, *dataDir)
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "discover: %v\n%s\n", err, usage)
 		return exitUsage
 	}
@@ -58,12 +65,23 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	return exitOK
 }
 
-func checkArgs(extra []string, shard, runID, input, idsFile, dataDir string) error {
+func checkInputs(hasInput, hasIDs bool, input, idsFile string) error {
+	switch {
+	case hasInput && hasIDs:
+		return errors.New("--input and --ids are mutually exclusive")
+	case !hasInput && !hasIDs:
+		return errors.New("exactly one of --input or --ids is required")
+	case hasInput && input == "":
+		return errors.New("--input is empty")
+	case hasIDs && idsFile == "":
+		return errors.New("--ids is empty")
+	}
+	return nil
+}
+
+func checkArgs(extra []string, shard, runID, dataDir string) error {
 	if len(extra) > 0 {
 		return fmt.Errorf("unexpected argument %q", extra[0])
-	}
-	if (input == "") == (idsFile == "") {
-		return errors.New("exactly one of --input or --ids is required")
 	}
 	if dataDir == "" {
 		return errors.New("--data-dir is empty")

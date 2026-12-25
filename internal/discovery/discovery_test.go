@@ -47,6 +47,21 @@ func TestParseSamples(t *testing.T) {
 		{name: "missing id", in: wrap(`{"data":[{"type":"match"}]}`), wantErr: true},
 		{name: "numeric id", in: wrap(`{"data":[{"type":"match","id":1}]}`), wantErr: true},
 		{name: "traversal after valid id", in: wrap(`{"data":[{"type":"match","id":"m1"},{"type":"match","id":"../m2"}]}`), wantErr: true},
+		{name: "null relationships", in: `{"data":{"relationships":null}}`, wantErr: true},
+		{name: "relationships not an object", in: `{"data":{"relationships":[]}}`, wantErr: true},
+		{name: "null match", in: wrap(`{"data":[null]}`), wantErr: true},
+		{name: "null id", in: wrap(`{"data":[{"type":"match","id":null}]}`), wantErr: true},
+		{name: "miscased outer data", in: `{"Data":{"relationships":{"matches":{"data":[]}}}}`, wantErr: true},
+		{name: "miscased relationships", in: `{"data":{"Relationships":{"matches":{"data":[]}}}}`, wantErr: true},
+		{name: "miscased matches", in: `{"data":{"relationships":{"MATCHES":{"data":[]}}}}`, wantErr: true},
+		{name: "miscased matches data", in: wrap(`{"DATA":[]}`), wantErr: true},
+		{name: "uppercase ID only", in: wrap(`{"data":[{"type":"match","ID":"m1"}]}`), wantErr: true},
+		{name: "uppercase TYPE only", in: wrap(`{"data":[{"TYPE":"match","id":"m1"}]}`), wantErr: true},
+		{name: "id then conflicting ID", in: wrap(`{"data":[{"type":"match","id":"m1","ID":"m2"}]}`), want: []string{"m1"}},
+		{name: "conflicting ID then id", in: wrap(`{"data":[{"ID":"m2","type":"match","id":"m1"}]}`), want: []string{"m1"}},
+		{name: "conflicting TYPE ignored", in: wrap(`{"data":[{"type":"match","TYPE":"asset","id":"m1"}]}`), want: []string{"m1"}},
+		{name: "conflicting structural fields ignored", in: `{"DATA":1,"data":{"RELATIONSHIPS":null,"relationships":{"Matches":[],"matches":{"data":[{"type":"match","id":"m1"}],"Data":[]}}}}`, want: []string{"m1"}},
+		{name: "extra fields", in: `{"links":{"self":"x"},"meta":{},"data":{"id":"s","attributes":{"createdAt":"t"},"relationships":{"assets":{},"matches":{"links":{},"meta":null,"data":[{"type":"match","id":"m1","meta":{"n":1},"attributes":[]}]}}}}`, want: []string{"m1"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

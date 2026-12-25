@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -36,6 +37,7 @@ func TestDiscoverWritesSnapshot(t *testing.T) {
 	tests := []struct{ name, flag, content, want string }{
 		{"samples fixture", "--input", samplesFixture, line("m1", "samples_file") + line("m2", "samples_file")},
 		{"ids file", "--ids", " m2 \r\n\r\nm1\nm2\n", line("m2", "ids_file") + line("m1", "ids_file")},
+		{"conflicting ID ignored", "--input", `{"data":{"relationships":{"matches":{"data":[{"type":"match","id":"m1","ID":"m2"}]}}}}`, line("m1", "samples_file")},
 		{"empty samples", "--input", `{"data":{"relationships":{"matches":{"data":[]}}}}`, ""},
 		{"empty ids file", "--ids", "", ""},
 	}
@@ -76,6 +78,8 @@ func TestDiscoverFailuresWriteNothing(t *testing.T) {
 		{"input not found", []string{"--shard", "steam", "--run-id", "demo", "--input", samples + ".missing"}, exitError},
 		{"bad JSON", []string{"--shard", "steam", "--run-id", "demo", "--input", writeInput(t, "{")}, exitError},
 		{"missing matches", []string{"--shard", "steam", "--run-id", "demo", "--input", writeInput(t, `{"data":{}}`)}, exitError},
+		{"miscased matches", []string{"--shard", "steam", "--run-id", "demo", "--input", writeInput(t, `{"data":{"relationships":{"MATCHES":{"data":[]}}}}`)}, exitError},
+		{"uppercase ID after valid match", []string{"--shard", "steam", "--run-id", "demo", "--input", writeInput(t, `{"data":{"relationships":{"matches":{"data":[{"type":"match","id":"m1"},{"type":"match","ID":"m2"}]}}}}`)}, exitError},
 		{"unsafe match ID", []string{"--shard", "steam", "--run-id", "demo", "--ids", writeInput(t, "m1\n../m2\n")}, exitError},
 	}
 	for _, tt := range tests {
@@ -109,5 +113,48 @@ func TestDiscoverDoesNotOverwriteRun(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("snapshot changed (%v):\n%s", err, after)
+	}
+}
+
+func TestDiscoverInputFlagPresence(t *testing.T) {
+	samples := writeInput(t, samplesFixture)
+	ids := writeInput(t, "m1\n")
+	tests := []struct {
+		name    string
+		inputs  []string
+		want    int
+		message string
+	}{
+		{"input only", []string{"--input", samples}, exitOK, ""},
+		{"ids only", []string{"--ids", ids}, exitOK, ""},
+		{"input then ids", []string{"--input", samples, "--ids", ids}, exitUsage, "mutually exclusive"},
+		{"ids then input", []string{"--ids", ids, "--input", samples}, exitUsage, "mutually exclusive"},
+		{"empty input then ids", []string{"--input=", "--ids", ids}, exitUsage, "mutually exclusive"},
+		{"ids then empty input", []string{"--ids", ids, "--input="}, exitUsage, "mutually exclusive"},
+		{"empty ids then input", []string{"--ids=", "--input", samples}, exitUsage, "mutually exclusive"},
+		{"input then empty ids", []string{"--input", samples, "--ids="}, exitUsage, "mutually exclusive"},
+		{"both empty", []string{"--input=", "--ids="}, exitUsage, "mutually exclusive"},
+		{"both empty reversed", []string{"--ids=", "--input="}, exitUsage, "mutually exclusive"},
+		{"empty input only", []string{"--input="}, exitUsage, "--input is empty"},
+		{"empty ids only", []string{"--ids", ""}, exitUsage, "--ids is empty"},
+		{"neither", nil, exitUsage, "exactly one"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			data := filepath.Join(root, "data")
+			args := append([]string{"discover", "--shard", "steam", "--data-dir", data, "--run-id", "demo"}, tt.inputs...)
+			code, stderr := runCLI(args...)
+			if code != tt.want || !strings.Contains(stderr, tt.message) {
+				t.Errorf("exit %d, want %d; stderr %q, want %q", code, tt.want, stderr, tt.message)
+			}
+			if tt.want == exitOK {
+				if _, err := os.Stat(filepath.Join(data, "runs", "demo", "ids.jsonl")); err != nil {
+					t.Error(err)
+				}
+			} else if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+				t.Errorf("failure left files: %v (%v)", entries, err)
+			}
+		})
 	}
 }
