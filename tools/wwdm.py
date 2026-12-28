@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """python3 tools/wwdm.py TASK {check,run,status,resume,apply,audit,live}
-tools/tasks/NNN.json: offline Go development. 004: Docker pilot (default steam). run/resume use live
+tasks/TASK-NNN.md: offline Go, Python, PySpark. Commands: board, sync, doctor [TASK]. 004: Docker pilot (default steam). run/resume use live
 PUBG API for 004 only. 005 live --tournament-id ID is a separate opt-in probe. Set PUBG_API_KEY in .env or the shell. check never calls PUBG.
-Only apply changes your checkout. No stage/commit/branch change in your repo.
+apply and sync --write change your checkout. No stage/commit/branch change in your repo.
 State is per repository and task. Legacy scripts and states are untouched.
 004 audit: remeasure completed pilot offline on a temporary copy (no agents).
 004 resume --report-only: require saved audit and pilot, never call PUBG.
@@ -101,7 +101,7 @@ def load_dotenv(path):
 
 def require(ok, msg):
     if not ok: raise RuntimeError(msg)
-PROFILE_DIR = Path(__file__).resolve().parent / 'tasks'
+PROFILE_DIR = Path(__file__).resolve().parents[1] / 'tasks'
 
 
 @dataclass(frozen=True)
@@ -109,7 +109,6 @@ class GoProfile:
     go_dirs: list
     extra_files: list
     requires: list
-    implementation: list
     qa_focus: str
     scope: str
 
@@ -124,7 +123,6 @@ class GoProfile:
         allowed = ', '.join([d+'/**/*.go' for d in self.go_dirs] + self.extra_files)
         return (f'Claude Code. Read CLAUDE.md. Implement TASK-{task} and unit tests.\n'
                 f'Only edit: {allowed}. Keep existing tests. Go standard library only.\n'
-                + '\n'.join(self.implementation)
                 + '\nExplain the callable API for independent QA. End READY. Prior findings follow.\n')
 
 
@@ -132,7 +130,6 @@ class GoProfile:
 class PythonProfile:
     package: str
     requires: list
-    implementation: list
     qa_focus: str
     scope: str
     spark: bool
@@ -145,7 +142,6 @@ class PythonProfile:
                 f'pipelines/{self.package}/. Include unittest test_*.py in that directory. '
                 'Use absolute imports from repo root. No external I/O except local files. '
                 'Preserve prior tests. No trailing whitespace.\n'
-                + '\n'.join(self.implementation)
                 + '\nGive QA the callable contract. End READY. Prior findings follow.\n')
 
 
@@ -154,7 +150,7 @@ def python_profile():
 
 
 def python_test(directory, pattern='test_*.py'):
-    return [sys.executable, '-B', '-m', 'unittest', 'discover', '-s', directory, '-p', pattern, '-v']
+    return ['python', '-B', '-m', 'unittest', 'discover', '-s', directory, '-p', pattern, '-v']
 
 
 def qa_command():
@@ -181,47 +177,61 @@ def python_checks(d,k):
     return passed,trim(output,16000)
 
 
+SECTION = '## Điều kiện thực thi'
+
+
 def task_ids():
-    return sorted({'004'} | {p.stem for p in PROFILE_DIR.glob('[0-9][0-9][0-9].json')})
+    ids = {'004'}
+    for path in PROFILE_DIR.glob('TASK-[0-9][0-9][0-9].md'):
+        if not path.is_symlink() and SECTION in path.read_text(encoding='utf-8').splitlines():
+            ids.add(path.stem[-3:])
+    return sorted(ids)
+
+
+def specification(task):
+    require(re.fullmatch('[0-9]{3}', task), 'Task ID không hợp lệ.')
+    path = PROFILE_DIR / f'TASK-{task}.md'
+    require(path.is_file() and not path.is_symlink(), 'Thiếu đặc tả '+path.name)
+    return path.read_text(encoding='utf-8')
 
 
 def load_profile(task):
-    # Live pilot is deliberately not selectable by a profile.
     if task == '004':
         return None
-    require(re.fullmatch('[0-9]{3}', task), 'Task ID không hợp lệ.')
-    path = PROFILE_DIR / (task+'.json')
-    require(path.is_file() and not path.is_symlink(), 'Thiếu cấu hình '+path.name)
-    try:
-        data=json.loads(path.read_text(encoding='utf-8'))
-        if 'package' in data:
-            profile=PythonProfile(**data)
-            require(re.fullmatch('[a-z][a-z0-9_]*', profile.package)
-                    and isinstance(profile.spark, bool)
-                    and isinstance(profile.requires,list) and isinstance(profile.implementation,list)
-                    and profile.implementation and isinstance(profile.scope,str)
-                    and isinstance(profile.qa_focus,str), 'Sai cấu hình Python.')
-            for name in profile.requires:
-                require(not Path(name).is_absolute() and '..' not in Path(name).parts,
-                        'Đường dẫn không hợp lệ.')
-            return profile
-        profile = GoProfile(**data)
-    except (TypeError, ValueError) as exc:
-        raise RuntimeError('Sai cấu hình '+path.name) from exc
-    for values in (profile.go_dirs, profile.extra_files, profile.requires, profile.implementation):
-        require(isinstance(values, list) and all(isinstance(v, str) and v.strip() for v in values),
-                'Cần danh sách chuỗi trong '+path.name)
-    require(profile.go_dirs and profile.implementation and isinstance(profile.scope, str)
-            and isinstance(profile.qa_focus, str) and profile.qa_focus.strip(), 'Thiếu phạm vi '+path.name)
-    for name in profile.go_dirs + profile.requires:
-        require(re.fullmatch(r'[a-zA-Z0-9_./-]+', name) and str(Path(name)) == name
-                and not Path(name).is_absolute() and '..' not in Path(name).parts,
-                'Đường dẫn không hợp lệ trong '+path.name)
-    require(all(d.startswith(('cmd/', 'internal/')) for d in profile.go_dirs),
-            'Chỉ hỗ trợ mã Go trong cmd/ và internal/.')
-    require(set(profile.extra_files) <= {'Dockerfile', '.dockerignore', 'services/collector.md',
-                                        'services/collector/Dockerfile'}, 'File bổ sung ngoài phạm vi.')
-    return profile
+    lines = specification(task).splitlines()
+    require(lines.count(SECTION) == 1, 'Cần đúng một mục '+SECTION)
+    table = '\n'.join(lines[lines.index(SECTION)+1:]).strip().split('\n\n',1)[0].splitlines()
+    require(table[:2] == ['| Thuộc tính | Giá trị |','|---|---|'], 'Sai tiêu đề bảng thực thi.')
+    data = {}
+    for row in table[2:]:
+        cells = row.split('|')
+        require(len(cells)==4 and not cells[0] and not cells[-1], 'Sai dòng bảng thực thi.')
+        key, value = (c.strip() for c in cells[1:3])
+        require(key in ('Runtime','Phạm vi','File bổ sung','Đầu vào','Chế độ')
+                and key not in data and value, 'Thuộc tính không hợp lệ hoặc trùng: '+key)
+        data[key] = value
+    runtime = data.get('Runtime')
+    require(data.get('Chế độ')=='offline' and runtime in ('Go','Python','PySpark'),
+            'Cần runtime hợp lệ và chế độ offline.')
+
+    def paths(key):
+        values = [s.strip() for s in data[key].split(',')] if key in data else []
+        for path in values:
+            require(re.fullmatch(r'[a-zA-Z0-9_./-]+',path) and not Path(path).is_absolute()
+                    and (path == '.dockerignore' or all(x and not x.startswith('.') for x in path.split('/'))), 'Đường dẫn không hợp lệ: '+path)
+        return values
+
+    dirs, extra, required = paths('Phạm vi'), paths('File bổ sung'), paths('Đầu vào')
+    scope = 'Offline synthetic fixtures only. Real checks without authorized evidence: NOT RUN.'
+    focus = f'Read tasks/TASK-{task}.md and verify all AC independently using linked fixtures.'
+    if runtime == 'Go':
+        require(dirs and all(d.startswith(('cmd/','internal/')) for d in dirs), 'Sai phạm vi Go.')
+        require(set(extra) <= {'Dockerfile','.dockerignore','services/collector.md',
+                               'services/collector/Dockerfile'}, 'File bổ sung ngoài phạm vi.')
+        return GoProfile(dirs, extra, required, focus, scope)
+    require(not extra and len(dirs)==1 and re.fullmatch(r'pipelines/[a-z][a-z0-9_]*',dirs[0]),
+            'Cần đúng một package Python.')
+    return PythonProfile(dirs[0].split('/')[1], required, focus, scope, runtime=='PySpark')
 
 
 PROFILE = None
@@ -252,23 +262,61 @@ def clone(src,d,sha):
     git(d,'remote','remove','origin')
     git(d,'switch','-c','wwdm-'+str(time.time_ns()))
     require(head(d)==sha and clean(d),'Sai baseline')
+def compose_command(source):
+    # Use the controller's Compose file, never one supplied by an agent clone.
+    for relative in ('pipelines','tests/acceptance'):
+        path = source/relative
+        require(path.is_dir() and path.resolve()==path, 'Sai thư mục mount '+relative)
+    env = {k:v for k,v in ENV.items() if not k.startswith('COMPOSE_')}
+    env.update(WWDM_SOURCE=str(source), WWDM_UID=str(os.getuid()), WWDM_GID=str(os.getgid()))
+    return ['docker','compose','--env-file',os.devnull,'-f',str(ROOT/'compose.yaml')], env
+
+
+def container_python(source,args):
+    cmd,env = compose_command(source)
+    service = 'spark' if PROFILE.spark else 'normalize'
+    name = f'wwdm-{TASK}-{time.time_ns()}'
+    try:
+        result = sp.run([*cmd,'run','--rm','--no-deps','-T','--name',name,
+                         service,'python',*args], cwd=ROOT,env=env,stdin=sp.DEVNULL,
+                        stdout=sp.PIPE,stderr=sp.STDOUT,timeout=config.test_timeout_sec)
+    except (sp.TimeoutExpired, KeyboardInterrupt):
+        sp.run(['docker','rm','-f',name],env=env,timeout=20,capture_output=True)
+        raise
+    return result.returncode,result.stdout.decode(errors='replace')
+
+
+def prepare_python():
+    cmd,env = compose_command(ROOT)
+    service = 'spark' if PROFILE.spark else 'normalize'
+    call('docker','compose','version',env=env)
+    call(*cmd,'build',service,env=env)
+    smoke = """import os,sys,socket
+assert 'PUBG_API_KEY' not in os.environ
+assert {name for _,name in socket.if_nameindex()} == {'lo'}
+assert os.geteuid() != 0
+assert os.statvfs('/work/pipelines').f_flag & os.ST_RDONLY
+assert os.statvfs('/work/tests/acceptance').f_flag & os.ST_RDONLY
+print('OFFLINE_OK',sys.version.split()[0],flush=True)
+"""
+    rc,out = container_python(ROOT,['-B','-c',smoke+(SPARK_SMOKE if PROFILE.spark else '')])
+    report('runtime-smoke',out)
+    require(rc==0 and 'OFFLINE_OK' in out and (not PROFILE.spark or 'PARQUET_OK' in out),
+            'Lỗi runtime Compose. '+out[-650:])
+    for line in out.splitlines():
+        if 'OFFLINE_OK' in line or 'PARQUET_OK' in line:
+            print(line)
+
+
 def offline(d,args,extra=None):
+    if python_profile() and args[0]=='python':
+        return container_python(d,args[1:])
     # A new network namespace, with only loopback for httptest.
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         env={k:ENV[k] for k in ('PATH','LANG','GOROOT') if k in ENV}
         env.update(HOME=tmp,GOCACHE=str(HOME/'go-cache'),GOPROXY='off',GOENV='off',
                    GOWORK='off',GOTOOLCHAIN='local',GOSUMDB='off',GOTELEMETRY='off')
-        if python_profile():
-            env.update(TMPDIR=tmp, PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=str(d),
-                       SPARK_LOCAL_IP='127.0.0.1', PYSPARK_PYTHON=sys.executable,
-                       PYSPARK_DRIVER_PYTHON=sys.executable, SPARK_LOCAL_DIRS=tmp,
-                       PYSPARK_SUBMIT_ARGS='--master local[2] --conf spark.ui.enabled=false '
-                       '--conf spark.sql.shuffle.partitions=2 --conf spark.sql.warehouse.dir='
-                       +tmp+'/warehouse pyspark-shell')
-            if PROFILE.spark:
-                env['JAVA_HOME']=os.environ['JAVA_HOME']
-                env['PATH']=env['JAVA_HOME']+'/bin:'+env['PATH']
         if extra: env.update(extra)
         p=sp.run(['unshare','-Urn',sys.executable,'-c',NET,*args],cwd=d,env=env,
                  stdout=sp.PIPE,stderr=sp.STDOUT,timeout=config.test_timeout_sec,stdin=sp.DEVNULL)
@@ -302,7 +350,8 @@ Write in Vietnamese. Limit prose to 3500 characters. If blocked end with BLOCKED
 def agent(key,tool,d,prompt):
     log(key,tool,'đang chạy')
     save(key+'-started',int(time.time()))
-    prompt=common()+prompt
+    role = {'claude':'CLAUDE.md','agy':'GEMINI.md','codex':'docs/workflow/review.md'}[tool]
+    prompt = common()+f'Read {role}. Use only contracts linked by this task.\n'+prompt
     if tool=='claude':
         cmd=['claude','-p',prompt,'--output-format','text','--permission-mode','dontAsk',
              '--tools','Read,Glob,Grep,Edit,Write','--allowedTools','Read,Glob,Grep,Edit,Write']
@@ -884,14 +933,15 @@ try:
         s.createDataFrame([(1,),(2,)],['x']).write.parquet(d+'/out')
         s.read.parquet(d+'/out').createOrReplaceTempView('sample')
         assert s.sql('select sum(x) from sample').first()[0]==3
-        print('PARQUET_OK',sys.version,s.version,s.sparkContext._jvm.java.lang.System.getProperty('java.version'))
+        print('PARQUET_OK',sys.version,s.version,s.sparkContext._jvm.java.lang.System.getProperty('java.version'),
+              s.sparkContext._jvm.scala.util.Properties.versionNumberString())
 finally:
     s.stop()
 """
 
 
 def preflight():
-    for tool in ['git','claude','codex','agy','go','gofmt','unshare']+(['docker'] if TASK=='004' else []):
+    for tool in ['git','claude','codex','agy','go','gofmt','unshare']+(['docker'] if TASK=='004' or python_profile() else []):
         require(shutil.which(tool),'Thiếu '+tool+' trong WSL PATH')
     require(workspace_ready(),'Kiểm tra git status. Để các thay đổi riêng ngoài bản chạy. tools/wwdm.py được phép chưa commit.')
     for x in ('AGENTS.md','CLAUDE.md','GEMINI.md',f'tasks/TASK-{TASK}.md','go.mod','cmd/collector'):
@@ -900,15 +950,17 @@ def preflight():
     for name in required:
         require((ROOT/name).is_file(), 'Thiếu đầu vào '+name)
     require(not (ROOT/QA).exists(),'Đã có '+QA+'. Kiểm tra status hoặc bản đã áp dụng.')
+    runtime_checks()
+
+
+def runtime_checks():
     rc,out=offline(ROOT,['go','version'])
     require(rc==0 and 'go version' in out,'Cần Go và unshare -Urn trong WSL. '+out[:250])
+    print(out.strip())
     for tool in ('claude','codex','agy'):
         call(tool,'--version')
-    if python_profile() and PROFILE.spark:
-        require(os.environ.get('JAVA_HOME'), 'Thiếu JAVA_HOME')
-        rc,out=offline(ROOT,[sys.executable,'-B','-c',SPARK_SMOKE])
-        report('spark-smoke',out)
-        require(rc==0 and 'PARQUET_OK' in out, 'Spark smoke test lỗi. Xem spark-smoke.txt.')
+    if python_profile():
+        prepare_python()
     if PROFILE and PROFILE.scope:log(PROFILE.scope)
     if TASK=='004':log('PUBG_API_KEY', 'đã cấu hình' if os.getenv('PUBG_API_KEY', '').strip() else 'chưa cấu hình, check vẫn chạy được')
 
@@ -1049,11 +1101,22 @@ Controller evidence: {proof}""")
 
 def patch_path():return HOME/f'TASK-{TASK}.patch'
 
+def matches_profile(saved, legacy):
+    current = asdict(PROFILE)
+    if legacy and saved and 'implementation' in saved:
+        # Old prompts moved into the task document. Preserve all execution boundaries.
+        return all(saved.get(k)==v for k,v in current.items() if k not in ('scope','qa_focus'))
+    return saved == current
+
+
 def dispatch(op, report_only=False):
     global config, imported_workspace, QA, PROFILE
     imported = get('imported-run')
     imported_workspace = None
     base=get('base');approved=get('approved')
+    if op in ('run','resume','apply') and base and get('task-spec'):
+        require(get('task-spec')==specification(TASK) and get('task-sha256')==spec_hash(TASK),
+                'Đặc tả khác checkpoint. Kiểm tra Markdown trước khi tiếp tục.')
     if imported:
         require(TASK == '005' and get('baseline') and get('r4-suite'), 'Checkpoint nhập không hợp lệ.')
         require(op in ('status','resume','apply'), 'Checkpoint đã nhập. Dùng status, resume hoặc apply.')
@@ -1062,16 +1125,14 @@ def dispatch(op, report_only=False):
         if op == 'status':
             log('Baseline nguồn', imported['base'], imported['branch'])
         else:
-            require(asdict(PROFILE) == imported['destination-profile'], 'Cấu hình repo đích đã đổi.')
+            require(matches_profile(imported['destination-profile'], legacy=True), 'Cấu hình repo đích đã đổi.')
             folder, sha = get('r4-suite')
             suite = Path(folder)
             require(suite.resolve().parent == HOME, 'Clone QA ngoài checkpoint.')
             ensure(suite, sha)
-            original = git(suite, 'show', imported['base'] + ':tools/tasks/005.json')
-            PROFILE = GoProfile(**json.loads(original))
     if PROFILE and op in ('run','resume','apply') and base:
         saved_profile = get('go-profile')
-        require(saved_profile == asdict(PROFILE) or (saved_profile is None and TASK in ('002','003')),
+        require(matches_profile(saved_profile, legacy=not get('task-spec')) or (saved_profile is None and TASK in ('002','003')),
                 'Cấu hình task khác checkpoint. Khôi phục cấu hình ban đầu.')
     if report_only:
         require(TASK == '004' and op == 'resume' and base and get('baseline')
@@ -1094,6 +1155,7 @@ def dispatch(op, report_only=False):
         log('Đã lưu số liệu offline.', audit['modes'])
         return
     if op=='status':
+        if get('task-sha256') and get('task-sha256')!=spec_hash(TASK):log('Đặc tả khác checkpoint.')
         print('HEAD ban đầu',base,'· branch',get('branch'))
         audit = get('offline-audit')
         if audit:
@@ -1128,6 +1190,8 @@ def dispatch(op, report_only=False):
     preflight()
     current=head(ROOT)
     if op!='check' and not base:
+        save('task-spec', specification(TASK))
+        save('task-sha256', spec_hash(TASK))
         if PROFILE:save('go-profile', asdict(PROFILE))
         save('settings', asdict(config))
         base=current;save('branch',git(ROOT,'branch','--show-current'));save('base',base)
@@ -1196,8 +1260,150 @@ def review_copy(target):
     raise RuntimeError('Thiếu bằng chứng QA đúng SHA.')
 
 
+def state_root():
+    return Path.home()/'.local/state/wwdm'/hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:12]
+
+
+def board_rows(text):
+    rows = {}
+    for line in text.splitlines():
+        if not re.match(r'^\| \[\d{3} ', line):
+            continue
+        cells = [x.strip() for x in line.split('|')[1:-1]]
+        task = line[3:6]
+        require(len(cells)==5 and task not in rows and f'(TASK-{task}.md)' in cells[0],
+                'Dòng board không hợp lệ '+task)
+        deps = re.findall(r'\b[0-9]{3}\b',cells[3])
+        require(task in ('001','004') or re.fullmatch(r'\d{3}(?:,\s*\d{3})*', cells[3]),
+                'Sai cột phụ thuộc '+task)
+        rows[task] = (line, deps, cells[4])
+    require(rows and all(d in rows and d!=n for n,(_,deps,_) in rows.items() for d in deps),
+            'Board thiếu task hoặc phụ thuộc.')
+    return rows
+
+
+def checkpoint_phase(task):
+    path = state_root()/task/'state.db'
+    if not path.is_file():
+        return '-'
+    conn = sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)
+    try:
+        row = conn.execute("SELECT val FROM state WHERE key='phase'").fetchone()
+        return json.loads(row[0]) if row else '-'
+    finally:
+        conn.close()
+
+
+def merged_tasks():
+    result = {}
+    for line in git(ROOT,'log','main','--topo-order','--merges','--format=%h %s').splitlines():
+        match = re.search(r'feat/TASK-(\d{3})(?:-|\b)',line,re.I)
+        if match:
+            result.setdefault(match[1],line.split()[0])
+    return result
+
+
+def completed(rows):
+    # The board explicitly preserves the pre-pilot PLANNED row for 004.
+    return {'004'} | {n for n,(_,_,state) in rows.items() if state=='ACCEPTED'}
+
+
+def show_board(sync=False, write=False, accept=()):
+    path = PROFILE_DIR/'README.md'
+    board = path.read_text()
+    rows = board_rows(board)
+    merges = merged_tasks()
+    done = completed(rows)
+    for n in accept:
+        require(n in rows and n>'004' and n in merges, 'Thiếu bằng chứng merge trên main cho '+n)
+        require(checkpoint_phase(n) in ('APPROVED','APPLIED'), 'Thiếu checkpoint duyệt '+n)
+    done.update(accept)
+    for n in accept:
+        require(set(rows[n][1])<=done,'Thiếu phụ thuộc của '+n)
+    changes = {}
+    print('Task  Board       Checkpoint  Merge main  Đề xuất')
+    for n,(line,deps,old) in rows.items():
+        new = old
+        if n in accept:
+            new = 'ACCEPTED'
+        elif n>'004' and old in ('PLANNED','READY') and n not in merges:
+            new = 'READY' if set(deps)<=done else 'PLANNED'
+        note = ''
+        if n>'004':
+            doc = specification(n)
+            status = re.search(r'^P[0-9]+ · [^\n]+? · ([A-Z_]+) · ',doc,re.M)
+            require(status, 'Thiếu trạng thái TASK-'+n)
+            if status[1]!=new:
+                changes[PROFILE_DIR/f'TASK-{n}.md'] = doc[:status.start(1)]+new+doc[status.end(1):]
+                note = 'Markdown → '+new
+            if old!=new:
+                board = board.replace(line,line.rsplit('|',2)[0]+'| '+new+' |')
+                note = '→ '+new
+            if n in merges and n not in done:
+                note = 'Đã merge, chờ xác nhận'
+        print(f'{n}   {old:11} {checkpoint_phase(n):11} {merges.get(n,"-"):11} {note}')
+    if board != path.read_text():
+        changes[path] = board
+    if sync and write:
+        require(all(not target.is_symlink() for target in changes), 'Không ghi qua symlink.')
+        for target, content in changes.items():
+            if b'\r\n' in target.read_bytes():
+                content = content.replace('\n','\r\n')
+            target.write_bytes(content.encode())
+    if sync:
+        print('Đã cập nhật' if write else 'Dự kiến cập nhật',len(changes),'file.')
+
+
+def doctor(task):
+    global TASK, PROFILE, HOME, config
+    TASK = task
+    PROFILE = load_profile(task)
+    config = Settings.read({})
+    tools = ['git','go','gofmt','unshare','claude','agy','codex']
+    if task=='004' or python_profile():
+        tools.append('docker')
+    missing = [name for name in tools if not shutil.which(name)]
+    require(not missing,'Thiếu '+', '.join(missing))
+    print('CLI có trong PATH:', ', '.join(tools), '· Python',sys.version.split()[0],flush=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        HOME = Path(tmp)
+        runtime_checks()
+
+
+def project_command():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('operation',choices=['board','sync','doctor'])
+    parser.add_argument('task',nargs='?',choices=task_ids())
+    parser.add_argument('--write',action='store_true')
+    parser.add_argument('--accept',action='append',default=[])
+    args=parser.parse_args()
+    require(git(ROOT,'rev-parse','--show-toplevel')==str(ROOT),'Chạy từ root repo.')
+    if args.operation!='sync' and (args.write or args.accept):
+        parser.error('--write và --accept chỉ dùng cho sync')
+    if args.operation=='doctor':
+        return doctor(args.task or '002')
+    if args.task:
+        parser.error('Chỉ doctor nhận mã task.')
+    if not args.write:
+        return show_board(args.operation=='sync',False,args.accept)
+    root = state_root()
+    root.mkdir(parents=True,exist_ok=True)
+    with (root/'lock').open('a') as guard:
+        try:
+            fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('Một controller đang chạy trong repo.')
+        show_board(True,True,args.accept)
+
+
+def spec_hash(task):
+    return hashlib.sha256(specification(task).encode()).hexdigest()
+
+
 def main():
     global TASK,HOME,QA,db,PROFILE
+    if len(sys.argv)>1 and sys.argv[1] in ('board','sync','doctor'):
+        return project_command()
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('task',choices=task_ids())
     parser.add_argument('command',choices=['check','run','status','resume','apply','audit','live'])
@@ -1224,7 +1430,14 @@ def main():
     require(git(ROOT,'rev-parse','--show-toplevel')==str(ROOT),'Chạy từ root repo.')
     if args.command in ('check', 'run', 'resume', 'live') and not args.report_only:
         load_dotenv(ROOT / '.env')
-    HOME=Path.home()/'.local/state/wwdm'/hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:12]/TASK
+    if args.command in ('check','run','resume'):
+        rows = board_rows((PROFILE_DIR/'README.md').read_text())
+        require(TASK in rows,'Task chưa đăng ký trên board.')
+        missing = set(rows[TASK][1])-completed(rows)
+        require(not missing,'Chưa nghiệm thu phụ thuộc '+', '.join(sorted(missing)))
+        if args.command=='run' and TASK>'004':
+            require(rows[TASK][2] in ('READY','IN_PROGRESS'), 'Kiểm tra trạng thái task trên board.')
+    HOME=state_root()/TASK
     require(not HOME.is_relative_to(ROOT),'State phải ngoài repo.')
     HOME.mkdir(parents=True,exist_ok=True);log('State',HOME)
     with (HOME.parent/'lock').open('a') as guard:

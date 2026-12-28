@@ -2,7 +2,7 @@
 
 READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa là còn phụ thuộc. Khi triển khai dùng IN_PROGRESS → REVIEW + QA → CHANGES hoặc ACCEPTED. BLOCKED ghi rõ phần thiếu. Chủ dự án quyết định merge.
 
-**Phạm vi hiện hành** — Chủ dự án xác nhận TASK-001–004 đã hoàn thành. Giữ nguyên bốn dòng lịch sử bên dưới, kể cả trạng thái PLANNED ghi trước pilot ở 004. Backlog triển khai bắt đầu từ TASK-005.
+**Phạm vi hiện hành** — Chủ dự án xác nhận TASK-001–006 đã hoàn thành. Giữ nguyên bốn dòng lịch sử bên dưới, kể cả trạng thái PLANNED ghi trước pilot ở 004. Backlog triển khai bắt đầu từ TASK-007. TASK-007 và TASK-008 đã đủ phụ thuộc kỹ thuật để giao. Cần kiểm tra môi trường trước khi chạy tự động.
 
 | Task | Priority | Chủ trì | Phụ thuộc | Trạng thái |
 |---|---|---|---|---|
@@ -10,10 +10,10 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 | [002 · API và telemetry](TASK-002.md) | P0 | Claude | 001 | ACCEPTED |
 | [003 · Phục hồi và giới hạn tải](TASK-003.md) | P0 | Claude | 002 | ACCEPTED |
 | [004 · Pilot thật](TASK-004.md) | P0 | Claude + Gemini | 003, key và lệnh chạy live | PLANNED |
-| [005 · Khám phá và thu thập giải](TASK-005.md) | P0 | Claude Code | 003 | PLANNED |
-| [006 · Silver và hồ sơ chất lượng](TASK-006.md) | P0 | Claude Code | 003 | PLANNED |
-| [007 · Spark batch và Gold](TASK-007.md) | P0 | Claude Code | 006 | PLANNED |
-| [008 · Simulator Go](TASK-008.md) | P0 | Claude Code | 003 | PLANNED |
+| [005 · Khám phá và thu thập giải](TASK-005.md) | P0 | Claude Code | 003 | ACCEPTED |
+| [006 · Silver và hồ sơ chất lượng](TASK-006.md) | P0 | Claude Code | 003 | ACCEPTED |
+| [007 · Spark batch và Gold](TASK-007.md) | P0 | Claude Code | 006 | READY |
+| [008 · Simulator Go](TASK-008.md) | P0 | Claude Code | 003 | READY |
 | [009 · Kafka và Structured Streaming](TASK-009.md) | P0 | Claude Code | 006,008 | PLANNED |
 | [010 · Serving PostgreSQL và đối soát](TASK-010.md) | P0 | Claude Code | 007,009 | PLANNED |
 | [011 · Tổng quan và lịch sử](TASK-011.md) | P0 | Claude Code | 010 | PLANNED |
@@ -33,7 +33,7 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 
 ## Điều kiện vận hành
 
-`tools/wwdm.py` hỗ trợ 002–005. [Cấu hình 005](../tools/tasks/005.json) dùng 003 và fixture F005. APPROVE của vòng offline chỉ áp dụng cho patch offline. AC4 dùng [lệnh live riêng](../README.md#task-005--kiểm-chứng-một-trận-giải) với quyền của chủ dự án, một giải, một trận và tối đa 4 GET. 006–015 chưa đăng ký. Xem [hướng dẫn mở rộng](../README.md#thêm-task-go-offline) trước khi giao tự động. Xem [báo cáo 004](../reports/pilot.md) để biết phạm vi số đo tại thời điểm pilot.
+`tools/wwdm.py` hỗ trợ 002–008. [TASK-005](TASK-005.md) dùng 003 và fixture F005. APPROVE của vòng offline chỉ áp dụng cho patch offline. AC4 dùng [lệnh live riêng](../README.md#task-005--kiểm-chứng-một-trận-giải) với quyền của chủ dự án, một giải, một trận và tối đa 4 GET. TASK-006 dùng Python và fixture F006. TASK-007 dùng PySpark, TASK-008 dùng Go. TASK-009–015 chưa đăng ký. Xem [hướng dẫn mở rộng](../README.md#thêm-task-offline) trước khi giao tự động. Xem [báo cáo 004](../reports/pilot.md) để biết phạm vi số đo tại thời điểm pilot.
 
 ```mermaid
 flowchart LR

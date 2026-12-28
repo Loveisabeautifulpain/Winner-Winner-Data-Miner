@@ -55,7 +55,7 @@ class ControllerTests(unittest.TestCase):
             app.dispatch('resume')
             execute.assert_called_once_with('source', [], None)
             self.assertEqual(app.QA, 'tests/acceptance/task005_live_test.go')
-            self.assertEqual(app.PROFILE.implementation, ['original'])
+            self.assertEqual(app.asdict(app.PROFILE),profile)
 
     def test_workflows(self):
         self.assertTrue({'002', '003', '004', '005'} <= set(app.task_ids()))
@@ -63,7 +63,7 @@ class ControllerTests(unittest.TestCase):
         legacy = app.load_profile('003')
         self.assertTrue(legacy.allows('internal/storage/x.go'))
         self.assertTrue(legacy.allows('Dockerfile'))
-        self.assertIn('TestLocalReplay003', legacy.prompt('003'))
+        self.assertIn('TestLocalReplay003', app.specification('003'))
         self.assertIsNone(app.load_profile('004'))
         with patch.multiple(app, TASK='004', PROFILE=None, QA='reports/pilot.md'):
             self.assertTrue(app.allowed_change('reports/pilot.md', False))
@@ -77,22 +77,101 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(app.allowed_change(app.QA, True))
         self.assertFalse(app.allowed_change('internal/storage/x.go', True))
         self.assertIn('NOT RUN', app.common())
-        self.assertIn('F005', app.PROFILE.qa_focus)
+        self.assertIn('F005', app.specification('005'))
         self.assertNotIn('TestLocalReplay003', app.PROFILE.prompt('005'))
 
     def test_new_offline_task_and_invalid_profiles(self):
-        data = app.asdict(app.PROFILE)
+        template = app.specification('005').replace('005','099')
         with patch.object(app, 'PROFILE_DIR', self.root):
-            path = self.root / '099.json'
-            path.write_text(json.dumps(data))
+            path = self.root / 'TASK-099.md'
+            path.write_text(template)
             self.assertIn('099', app.task_ids())
             self.assertIn('TASK-099', app.load_profile('099').prompt('099'))
-            for bad in [dict(live=True), dict(go_dirs=['internal/../tests']),
-                        dict(extra_files=['.env']), dict(requires=['/etc/passwd']),
-                        dict(implementation=[])]:
-                path.write_text(json.dumps({**data, **bad}))
-                with self.assertRaises(RuntimeError):
+            for old, new in [('offline |','live |'), ('cmd/collector','internal/../tests'),
+                             ('Runtime | Go','Runtime | Bash'), ('Đầu vào | tests','Đầu vào | /etc'),
+                             ('Chế độ | offline |','Chế độ | offline |\n| Lệnh | echo hi |'),
+                             ('Runtime | Go |','Runtime | Go |\n| Runtime | Go |'),
+                             ('Runtime | Go |','Runtime | Go |\n| File bổ sung | .env |')]:
+                path.write_text(template.replace(old,new))
+                with self.subTest(new=new), self.assertRaises(RuntimeError):
                     app.load_profile('099')
+
+    def test_roles_read_task_markdown(self):
+        with patch.object(app,'save'), patch.object(app.sp,'Popen') as spawn:
+            proc = spawn.return_value
+            proc.communicate.return_value = (b'OK',None)
+            proc.returncode = 0
+            for tool,role in [('claude','CLAUDE.md'),('agy','GEMINI.md'),('codex','docs/workflow/review.md')]:
+                app.agent('test',tool,self.root,'Review.')
+                args = spawn.call_args.args[0]
+                prompt = proc.communicate.call_args.args[0].decode() if tool=='codex' else args[2]
+                self.assertIn('tasks/TASK-005.md',prompt)
+                self.assertIn(role,prompt)
+                self.assertIn('AGENTS.md',prompt)
+                self.assertNotIn('PUBG_API_KEY',spawn.call_args.kwargs['env'])
+
+    def test_merge_history(self):
+        with patch.object(app, 'git', return_value='abc feat/task-004\ndef feat/TASK-006-silver\nxyz docs/TASK-007'):
+            self.assertEqual(app.merged_tasks(),{'004':'abc','006':'def'})
+
+    def test_compose_python_isolated_from_agent_checkout(self):
+        source = self.root/'clone'
+        for folder in ('pipelines','tests/acceptance'):
+            (source/folder).mkdir(parents=True)
+        for task,service in [('006','normalize'),('007','spark')]:
+            with patch.object(app,'PROFILE',app.load_profile(task)), patch.object(app.sp,'run') as run:
+                run.return_value.stdout = b'OK'
+                run.return_value.returncode = 0
+                self.assertEqual(app.offline(source,app.python_test('pipelines/normalize')),(0,'OK'))
+                args = run.call_args.args[0]
+                env = run.call_args.kwargs['env']
+                self.assertEqual(args[:6],['docker','compose','--env-file','/dev/null','-f',str(self.root/'compose.yaml')])
+                self.assertEqual(args[args.index(service)+1],'python')
+                self.assertIn('--rm',args)
+                self.assertEqual(env['WWDM_SOURCE'],str(source))
+                self.assertNotIn('PUBG_API_KEY',env)
+        (source/'pipelines').rename(source/'real')
+        (source/'pipelines').symlink_to(source/'real')
+        with self.assertRaises(RuntimeError):
+            app.compose_command(source)
+
+    def test_runtime_scopes(self):
+        self.assertFalse(app.load_profile('006').spark)
+        spark = app.load_profile('007')
+        self.assertTrue(spark.spark)
+        self.assertTrue(spark.allows('pipelines/spark/job.py'))
+        for path in ('pipelines/normalize/job.py','pipelines/spark/../job.py','tools/wwdm.py'):
+            self.assertFalse(spark.allows(path))
+        self.assertTrue(app.load_profile('008').allows('cmd/simulator/main.go'))
+
+    def test_sync_preserves_owner_decision(self):
+        board = self.root/'README.md'
+        board.write_text('| [001 · a](TASK-001.md) | P0 | Lead | Giao baseline | ACCEPTED |\n'
+                         '| [006 · b](TASK-006.md) | P0 | Lead | 001 | READY |\n'
+                         '| [007 · c](TASK-007.md) | P0 | Lead | 006 | PLANNED |\n')
+        for n,status in [('006','READY'),('007','PLANNED')]:
+            (self.root/f'TASK-{n}.md').write_text(f'P0 · DE · {status} · spec\n')
+        with patch.object(app,'PROFILE_DIR',self.root), patch.object(app,'merged_tasks',return_value={'006':'abc'}), \
+                patch.object(app,'checkpoint_phase',return_value='APPROVED'):
+            original = board.read_bytes()
+            app.show_board(True,True)
+            app.show_board(True,False,['006'])
+            self.assertEqual(original,board.read_bytes())
+            with self.assertRaises(RuntimeError):
+                app.show_board(True,True,['007'])
+            app.show_board(True,True,['006'])
+            rows = app.board_rows(board.read_text())
+            self.assertEqual(rows['006'][2],'ACCEPTED')
+            self.assertEqual(rows['007'][2],'READY')
+            self.assertIn('READY',(self.root/'TASK-007.md').read_text())
+
+    def test_spec_changed_blocks_resume(self):
+        state={'base':'abc','task-spec':app.specification('005'),'task-sha256':'changed'}
+        with patch.object(app,'get',state.get), patch.object(app,'execute') as run:
+            for op in ('resume','apply','run'):
+                with self.assertRaisesRegex(RuntimeError,'Đặc tả'):
+                    app.dispatch(op)
+            run.assert_not_called()
 
     def test_preflight_uses_declared_inputs(self):
         for name in ('AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'go.mod', 'cmd/collector',

@@ -20,3 +20,18 @@ Claude thêm internal/pubg và mở rộng cmd/collector. Cho discover nhận --
 ## Bàn giao
 
 Dùng [mẫu PR](../docs/workflow/handoff.md). Antigravity đối chiếu [chiến lược test](../docs/testing/test-strategy.md) và Codex review cùng phiên bản.
+
+## Điều kiện thực thi
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Runtime | Go |
+| Phạm vi | cmd/collector, internal/pubg, internal/discovery |
+| File bổ sung | services/collector.md |
+| Chế độ | offline |
+
+### Ghi chú triển khai
+
+Sequential collection, injectable mocks, no live API.
+
+**QA** — asset mapping, auth, limits, gzip, redirects, malformed bodies

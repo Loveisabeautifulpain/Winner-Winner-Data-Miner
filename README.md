@@ -18,8 +18,9 @@ Repo gồm bộ đặc tả, collector viết bằng Go và controller điều p
 | TASK-002 · API và telemetry | Đã merge. `discover --live` và `collect` |
 | TASK-003 · Phục hồi và giới hạn tải | Đã merge. Worker, quota, retry, ghi atomic, chạy lại không tải trùng, Dockerfile và replay offline |
 | TASK-004 · Pilot thật | [Pilot](reports/pilot.md) ghi 100/100 cặp. Chủ dự án xác nhận đã hoàn thành |
-| TASK-005 · Tournament | Phát triển và QA offline, kiểm chứng live riêng theo AC4 |
-| TASK-006–015 | Xem [bảng công việc](tasks/README.md) |
+| TASK-005 · Tournament | Đã merge qua PR #7. QA offline đạt, kiểm chứng live riêng theo AC4 |
+| TASK-006 · Silver | Đã merge qua PR #8. Chuẩn hóa bằng Python, xuất JSONL và báo cáo chất lượng |
+| TASK-007–015 | Xem [bảng công việc](tasks/README.md) |
 
 Bảng này mô tả mã nguồn, không thay cho kết luận nghiệm thu. Lead cập nhật nghiệm thu tại [backlog](tasks/README.md).
 
@@ -44,17 +45,17 @@ Bảng này mô tả mã nguồn, không thay cho kết luận nghiệm thu. Lea
 
 ## Tự động hóa
 
-`tools/wwdm.py` là **điểm vào tự động hóa chính thức duy nhất**. Ví dụ cho TASK-005 sau khi commit cấu hình và chuyển sang branch của task. Chạy từ root của repo. Dùng `resume` khi cần tiếp tục và chỉ `apply` khi đã APPROVE.
+`tools/wwdm.py` là **điểm vào tự động hóa chính thức duy nhất**. Ví dụ cho TASK-007 với Docker Compose sau khi commit đặc tả và chuyển sang branch của task. Chạy từ root của repo. Dùng `resume` khi cần tiếp tục và chỉ `apply` khi đã APPROVE.
 
 ```sh
-python3 tools/wwdm.py 005 check
-python3 tools/wwdm.py 005 run
-python3 tools/wwdm.py 005 status
-python3 tools/wwdm.py 005 resume
-python3 tools/wwdm.py 005 apply
+python3 tools/wwdm.py 007 check
+python3 tools/wwdm.py 007 run
+python3 tools/wwdm.py 007 status
+python3 tools/wwdm.py 007 resume
+python3 tools/wwdm.py 007 apply
 ```
 
-Cú pháp chung là `python3 tools/wwdm.py {002,003,004,005} {check,run,status,resume,apply}`.
+Cú pháp chung là `python3 tools/wwdm.py {002,003,004,005,006,007,008} {check,run,status,resume,apply}`.
 
 | Lệnh | Tác dụng |
 |---|---|
@@ -80,9 +81,36 @@ Mỗi vòng: Claude Code triển khai → Codex review và Antigravity QA chạy
 
 - Linux hoặc WSL2 cho phép `unshare -Urn`. Test Go chạy trong network namespace chỉ có loopback.
 - Python 3.9 trở lên, chỉ dùng thư viện chuẩn. Go từ 1.22 cài sẵn, vì controller đặt `GOTOOLCHAIN=local`. Race test cần trình biên dịch C, ví dụ `gcc`.
-- Có trong PATH: `git`, `go`, `gofmt`, `unshare`, `claude`, `codex`, `agy`. Đăng nhập trước các CLI agent, `check` chỉ gọi `--version` nên không phát hiện thiếu đăng nhập. Riêng 004 cần thêm `docker` với daemon đang chạy. Docker có thể tải base image từ mạng ở lần build đầu.
+- Có trong PATH: `git`, `go`, `gofmt`, `unshare`, `claude`, `codex`, `agy`. Đăng nhập trước các CLI agent, `check` chỉ gọi `--version` nên không phát hiện thiếu đăng nhập. TASK-004 và task Python cần Docker Engine. Python và PySpark cần thêm Compose v2.
 - Working tree sạch, kể cả file chưa track. Chỉ `tools/wwdm.py` được phép có thay đổi chưa commit. Controller làm việc trên bản clone của HEAD nên commit mọi thứ cần dùng trước khi `run`.
 - Giữ nguyên HEAD và branch từ `run` tới `apply`. Nếu commit giữa chừng, `resume` và `apply` sẽ từ chối.
+
+### Docker Compose cho Python và Spark
+
+Python trên WSL điều phối Git, agent và Docker. Không cần cài PySpark, Java hoặc tạo virtualenv trên WSL. Giữ repo trên filesystem Linux, cấp quyền Docker cho người dùng WSL và chạy từ root dự án. Không cần đặt JAVA_HOME hay sửa .env.
+
+```sh
+python3 tools/wwdm.py doctor 006
+python3 tools/wwdm.py doctor 007
+```
+
+`doctor` và preflight build service tương ứng bằng cache Docker. Build lần đầu cần mạng cho base image, apt và pip. Giai đoạn chạy test chỉ có loopback. Compose nhận mã từ clone của vòng kiểm thử qua hai mount chỉ đọc là `pipelines/` và `tests/acceptance/`. Không mount root repo, dữ liệu thật, khóa hay Docker socket. Container chạy dưới UID/GID của người dùng WSL và dùng /tmp tạm thời. Giới hạn Spark mặc định là 2 CPU, 4 GiB RAM, tmpfs 1.5 GiB. Dùng fixture nhỏ khi kiểm thử.
+
+| Service | Phiên bản đã kiểm tra | Mục đích |
+|---|---|---|
+| normalize | Python 3.10.19 | Unit và acceptance Silver |
+| spark | Python 3.10.19, PySpark 3.5.8, Java 17.0.9, Scala 2.12.18 | Spark local[2], Spark SQL và Parquet |
+
+Để chạy regression Silver sau khi task đã merge, dùng các lệnh sau. Không cần `compose up`.
+
+```sh
+export WWDM_UID="$(id -u)" WWDM_GID="$(id -g)"
+docker compose --env-file /dev/null build normalize
+docker compose --env-file /dev/null run --rm --no-deps -T normalize
+docker compose --env-file /dev/null run --rm --no-deps -T normalize python -B -m unittest discover -s tests/acceptance -p test_task006.py
+```
+
+Profile Compose `collector` dùng Dockerfile Go có sẵn để build và kiểm tra CLI offline. Quy trình pilot 004 và lệnh live 005 giữ nguyên cổng cấp quyền. Spark dùng container tạm cho kiểm thử. Chỉ chạy suite nghiệp vụ Spark sau khi có mã TASK-007.
 
 ### Cấu hình môi trường
 
@@ -143,8 +171,9 @@ Controller ẩn output của container collector. Khi Discover hoặc collect l�
 | 003 | Như 002 với `task003_test.go`, thêm replay offline mọi cặp trong `WWDM_BRONZE` (mặc định `~/wwdm-collection/data/bronze`). `WWDM_LIMIT` giới hạn số cặp, `0` là tất cả. Hai giá trị được lưu ở lần `run` đầu, đổi biến sau đó không có tác dụng |
 | 004 | Kiểm tra Go và Docker, sau đó Discover theo `WWDM_SHARD` và collect theo batch 1, 10 rồi phần còn thiếu, tới khi đủ 100 cặp hoặc hết 150 ID. Chạy lại không mạng để kiểm tra skipped và checksum. Patch chỉ chứa `reports/pilot.md` |
 | 005 | [Khám phá giải](tasks/TASK-005.md) dùng F005 offline, cần QA của 003. Antigravity trả test `TestTask005...` trong `tests/acceptance/task005_test.go`. Không cần Docker, key, Bronze thật hoặc pilot mới. Kiểm tra AC4 qua lệnh live riêng khi có quyền và hạn mức |
+| 006 | [Silver và hồ sơ chất lượng](tasks/TASK-006.md) dùng Python, unit test trong `pipelines/normalize` và QA tại `tests/acceptance/test_task006.py` |
 
-`check` và lần `run` đầu dừng nếu file đầu ra của task đã có trong repo. Vì vậy 002, 003 và 004 hiện không chạy lại được trên `main`, đây là hành vi có chủ đích của controller. Với 004, controller chưa đo trực tiếp số GET và RPM live, báo cáo phải ghi rõ giới hạn này.
+`check` và lần `run` đầu dừng nếu file đầu ra của task đã có trong repo. Vì vậy 002–006 hiện không chạy lại được trên `main`, đây là hành vi có chủ đích của controller. Với 004, controller chưa đo trực tiếp số GET và RPM live, báo cáo phải ghi rõ giới hạn này.
 
 ### TASK-005 · Kiểm chứng một trận giải
 
@@ -158,19 +187,31 @@ python3 tools/wwdm.py 005 live --tournament-id cn-lrwa26
 - Xem `runs/live/capability.json` trong thư mục vừa tạo để kiểm tra từng bước. Khi đối soát thành công, `audit.json` ghi SHA, số trận liên kết, byte cặp, số event và kết quả chạy lại cùng snapshot bằng collector tách mạng có bộ đếm HTTP. Chỉ tính đạt khi một cặp được bỏ qua, 0 request, checksum không đổi.
 - Nếu thiếu quyền, quota, asset hoặc liên kết hợp lệ, xem bước lỗi trước khi quyết định chạy lại. Không đưa dữ liệu gốc vào Git. Với 005, `check`, `run`, `resume` và `apply` không tự gọi PUBG. Lệnh live không sửa kết luận QA hay checkpoint triển khai.
 
-### Thêm task Go offline
+### Theo dõi dự án
 
-Controller đọc `tools/tasks/NNN.json` theo mã ba chữ số. Xem [cấu hình 005](tools/tasks/005.json). Với task dùng cùng cách build, test và bàn giao, tạo đặc tả `tasks/TASK-NNN.md` và thêm JSON tương ứng. Dùng danh sách đường dẫn tương đối từ root, không đưa lệnh shell, khóa hoặc dữ liệu thật vào cấu hình.
+- `python3 tools/wwdm.py board` hiển thị board, checkpoint tại repo này và merge có tên branch `feat/TASK-NNN-...` trong lịch sử của `main` cục bộ. Dấu `-` nghĩa là chưa tìm thấy bằng chứng tương ứng.
+- `python3 tools/wwdm.py sync` xem trước. Thêm `--write` để đồng bộ trạng thái từ board sang task và tính READY/PLANNED theo phụ thuộc. Không chạy khi task đang thực thi.
+- Chủ dự án xác nhận nghiệm thu bằng `sync --accept NNN --write` sau khi đối chiếu SHA. Cần merge đã nhận diện và checkpoint APPROVED hoặc APPLIED. Controller không suy ra nghiệm thu từ tên PR. Giữ nguyên bốn dòng lịch sử 001–004.
+- `python3 tools/wwdm.py doctor 007` kiểm tra CLI, Go loopback và Spark SQL đọc ghi Parquet trong thư mục tạm. Controller tự build image Compose và kiểm tra bằng Python trong container. Kiểm tra phiên bản CLI không xác minh đăng nhập. Dùng `check` trên branch sạch để kiểm tra cả đầu vào và baseline.
 
-| Trường | Ý nghĩa |
+### Thêm task offline
+
+Tạo `tasks/TASK-NNN.md` và dòng tương ứng trong [board](tasks/README.md). Ghi phụ thuộc bằng các mã ba chữ số cách nhau bởi dấu phẩy. Dùng cùng định dạng dòng trạng thái như [TASK-007](tasks/TASK-007.md). Viết yêu cầu triển khai, ca QA, AC và liên kết hợp đồng trong thân bài. Controller dùng đúng một bảng sau tiêu đề dưới đây.
+
+```md
+## Điều kiện thực thi
+
+| Thuộc tính | Giá trị |
 |---|---|
-| `requires` | File đầu vào bắt buộc trước khi chạy, không suy từ số task |
-| `go_dirs`, `extra_files` | Thư mục Go dưới cmd/ hoặc internal/ và file bổ sung được cho phép. Patch QA luôn giới hạn ở `tests/acceptance/taskNNN_test.go` |
-| `implementation` | Các dòng hướng dẫn Claude Code, bên cạnh task và hợp đồng |
-| `qa_focus` | Các ca cần kiểm tra độc lập bên cạnh toàn bộ AC |
-| `scope` | Giới hạn áp dụng cho mọi vai trò, có thể để chuỗi rỗng |
+| Runtime | PySpark |
+| Phạm vi | pipelines/spark |
+| Đầu vào | pipelines/normalize/__init__.py |
+| Chế độ | offline |
+```
 
-Commit cấu hình trước `check` và `run`. Controller ghi cấu hình vào checkpoint khi bắt đầu, từ chối tiếp tục hoặc apply khi cấu hình khác. Checkpoint cũ của 002/003 vẫn đọc được. Các cổng Go test, race, vet, QA và review dùng chung. Replay Bronze 003 và pilot Docker 004 là luồng đặc thù. JSON không cấp quyền live. Task Python, Spark hoặc kiểu kiểm thử mới cần bổ sung hỗ trợ tương ứng vào controller chung.
+Go nhận danh sách thư mục dưới `cmd/` hoặc `internal/` và dòng tùy chọn `File bổ sung` theo danh sách cho phép trong controller. Python và PySpark nhận một package dưới `pipelines/`. Dòng `Đầu vào` tùy chọn chứa đường dẫn file từ root, phân cách bằng dấu phẩy. Bảng chỉ nhận offline. Replay 003, pilot 004 và lệnh live 005 vẫn có cổng riêng trong controller.
+
+Commit đặc tả trước khi chạy. Checkpoint mới lưu nội dung Markdown chuẩn hóa xuống dòng và SHA-256. Nếu đặc tả thay đổi, controller dừng trước khi tiếp tục hoặc apply. Có thể đọc lịch sử cũ qua `status`. Không tự động ghi Git vào repo chính.
 
 Kiểm thử controller bằng `python3 -m unittest discover -s tools -p test_wwdm.py -v`. Kiểm tra này dùng mock, không gọi agent hoặc API.
 

@@ -1,0 +1,49 @@
+name: wwdm
+x-offline: &offline
+  pull_policy: never
+  network_mode: none
+  hostname: localhost
+  read_only: true
+  user: "${WWDM_UID:-1000}:${WWDM_GID:-1000}"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,exec,nosuid,nodev,size=1536m,mode=1777
+  volumes:
+    - type: bind
+      source: ${WWDM_SOURCE:-.}/pipelines
+      target: /work/pipelines
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${WWDM_SOURCE:-.}/tests/acceptance
+      target: /work/tests/acceptance
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  normalize:
+    <<: *offline
+    build:
+      context: ./docker/runtime
+      target: normalize
+  spark:
+    <<: *offline
+    build:
+      context: ./docker/runtime
+      target: spark
+      args:
+        RUNTIME_UID: ${WWDM_UID:-1000}
+    cpus: 2
+    mem_limit: 4g
+  collector:
+    profiles: [collector]
+    build: .
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /data:rw,nosuid,nodev,noexec,size=64m,mode=1777
