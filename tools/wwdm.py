@@ -128,6 +128,59 @@ class GoProfile:
                 + '\nExplain the callable API for independent QA. End READY. Prior findings follow.\n')
 
 
+@dataclass(frozen=True)
+class PythonProfile:
+    package: str
+    requires: list
+    implementation: list
+    qa_focus: str
+    scope: str
+    spark: bool
+
+    def allows(self, path):
+        return bool(re.fullmatch('pipelines/' + self.package + r'/(?:[a-zA-Z0-9_]+/)*[a-zA-Z0-9_]+\.py', path))
+
+    def prompt(self, task):
+        return (f'Claude Code, read CLAUDE.md. Implement TASK-{task}. Only change .py under '
+                f'pipelines/{self.package}/. Include unittest test_*.py in that directory. '
+                'Use absolute imports from repo root. No external I/O except local files. '
+                'Preserve prior tests. No trailing whitespace.\n'
+                + '\n'.join(self.implementation)
+                + '\nGive QA the callable contract. End READY. Prior findings follow.\n')
+
+
+def python_profile():
+    return isinstance(PROFILE, PythonProfile)
+
+
+def python_test(directory, pattern='test_*.py'):
+    return [sys.executable, '-B', '-m', 'unittest', 'discover', '-s', directory, '-p', pattern, '-v']
+
+
+def qa_command():
+    if python_profile():
+        return python_test('tests/acceptance', Path(QA).name)
+    return ['go','test','-count=1','-v','-run','^TestTask'+TASK,'./tests/acceptance']
+
+
+def python_checks(d,k):
+    commands=[python_test('pipelines/'+PROFILE.package), qa_command()]
+    if PROFILE.spark:
+        commands.insert(0,python_test('pipelines/normalize'))
+    output=''
+    passed=True
+    for cmd in commands:
+        rc,msg=offline(d,cmd)
+        good=(rc==0 and re.search(r'(?m)^Ran [1-9][0-9]* tests? in ',msg)
+              and re.search(r'(?m)^OK\s*$',msg) and '... skipped ' not in msg)
+        output+='\n$ '+' '.join(cmd)+'\n'+msg+'\nexit='+str(rc)+'\n'
+        if not good:
+            passed=False
+            output+='Controller: failed, missing or skipped tests.\n'
+    report(k,output)
+    return passed,trim(output,16000)
+
+
 def task_ids():
     return sorted({'004'} | {p.stem for p in PROFILE_DIR.glob('[0-9][0-9][0-9].json')})
 
@@ -140,7 +193,19 @@ def load_profile(task):
     path = PROFILE_DIR / (task+'.json')
     require(path.is_file() and not path.is_symlink(), 'Thiếu cấu hình '+path.name)
     try:
-        profile = GoProfile(**json.loads(path.read_text(encoding='utf-8')))
+        data=json.loads(path.read_text(encoding='utf-8'))
+        if 'package' in data:
+            profile=PythonProfile(**data)
+            require(re.fullmatch('[a-z][a-z0-9_]*', profile.package)
+                    and isinstance(profile.spark, bool)
+                    and isinstance(profile.requires,list) and isinstance(profile.implementation,list)
+                    and profile.implementation and isinstance(profile.scope,str)
+                    and isinstance(profile.qa_focus,str), 'Sai cấu hình Python.')
+            for name in profile.requires:
+                require(not Path(name).is_absolute() and '..' not in Path(name).parts,
+                        'Đường dẫn không hợp lệ.')
+            return profile
+        profile = GoProfile(**data)
     except (TypeError, ValueError) as exc:
         raise RuntimeError('Sai cấu hình '+path.name) from exc
     for values in (profile.go_dirs, profile.extra_files, profile.requires, profile.implementation):
@@ -194,6 +259,16 @@ def offline(d,args,extra=None):
         env={k:ENV[k] for k in ('PATH','LANG','GOROOT') if k in ENV}
         env.update(HOME=tmp,GOCACHE=str(HOME/'go-cache'),GOPROXY='off',GOENV='off',
                    GOWORK='off',GOTOOLCHAIN='local',GOSUMDB='off',GOTELEMETRY='off')
+        if python_profile():
+            env.update(TMPDIR=tmp, PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=str(d),
+                       SPARK_LOCAL_IP='127.0.0.1', PYSPARK_PYTHON=sys.executable,
+                       PYSPARK_DRIVER_PYTHON=sys.executable, SPARK_LOCAL_DIRS=tmp,
+                       PYSPARK_SUBMIT_ARGS='--master local[2] --conf spark.ui.enabled=false '
+                       '--conf spark.sql.shuffle.partitions=2 --conf spark.sql.warehouse.dir='
+                       +tmp+'/warehouse pyspark-shell')
+            if PROFILE.spark:
+                env['JAVA_HOME']=os.environ['JAVA_HOME']
+                env['PATH']=env['JAVA_HOME']+'/bin:'+env['PATH']
         if extra: env.update(extra)
         p=sp.run(['unshare','-Urn',sys.executable,'-c',NET,*args],cwd=d,env=env,
                  stdout=sp.PIPE,stderr=sp.STDOUT,timeout=config.test_timeout_sec,stdin=sp.DEVNULL)
@@ -277,6 +352,7 @@ def fresh(src,sha,k):
 def ensure(d,sha):
     require(head(d)==sha and clean(d),'Checkpoint thay đổi: '+str(d))
 def testing(d,k):
+    if python_profile():return python_checks(d,k)
     log(k,'Go tests + race + vet · loopback')
     commands=[['go','test','-count=1','./...'],['go','test','-race','-count=1','./...'],['go','vet','./...']]
     if TASK!='004' and (d/QA).exists():
@@ -799,6 +875,19 @@ def workspace_ready():
 
 
 imported_workspace = None
+SPARK_SMOKE = """
+import tempfile,sys
+from pyspark.sql import SparkSession
+s=SparkSession.builder.master('local[2]').appName('wwdm-smoke').getOrCreate()
+try:
+    with tempfile.TemporaryDirectory() as d:
+        s.createDataFrame([(1,),(2,)],['x']).write.parquet(d+'/out')
+        s.read.parquet(d+'/out').createOrReplaceTempView('sample')
+        assert s.sql('select sum(x) from sample').first()[0]==3
+        print('PARQUET_OK',sys.version,s.version,s.sparkContext._jvm.java.lang.System.getProperty('java.version'))
+finally:
+    s.stop()
+"""
 
 
 def preflight():
@@ -815,6 +904,11 @@ def preflight():
     require(rc==0 and 'go version' in out,'Cần Go và unshare -Urn trong WSL. '+out[:250])
     for tool in ('claude','codex','agy'):
         call(tool,'--version')
+    if python_profile() and PROFILE.spark:
+        require(os.environ.get('JAVA_HOME'), 'Thiếu JAVA_HOME')
+        rc,out=offline(ROOT,[sys.executable,'-B','-c',SPARK_SMOKE])
+        report('spark-smoke',out)
+        require(rc==0 and 'PARQUET_OK' in out, 'Spark smoke test lỗi. Xem spark-smoke.txt.')
     if PROFILE and PROFILE.scope:log(PROFILE.scope)
     if TASK=='004':log('PUBG_API_KEY', 'đã cấu hình' if os.getenv('PUBG_API_KEY', '').strip() else 'chưa cấu hình, check vẫn chạy được')
 
@@ -824,13 +918,22 @@ def qa_code(d,new,k,old,feedback):
         q=fresh(d,new,k+'-qa')
         if old:(q/QA).write_text(old)
         focus=PROFILE.qa_focus
-        text=agent(k+'-design','agy',q,f"""Independent QA. Read GEMINI.md and docs/testing/test-strategy.md.
+        if python_profile():
+            text=agent(k+'-design','agy',q,f"""Independent QA. Read GEMINI.md and docs/testing/test-strategy.md.
+Before inspecting implementation derive expected values from AC and fixtures. No writes or tests.
+Return exactly one fenced python code block with the complete {QA} using unittest, absolute imports from repo root.
+Controller runs unittest discover. Use temp directories, synthetic data only, no skips. Test {focus}.
+Prior feedback follows.\n"""+feedback)
+            blocks=re.findall(r'```(?:python|py)[ \t]*\n(.*?)\n```',text,re.S)
+            require(len(blocks)==1 and 'def test_' in blocks[0],'Thiếu QA Python hợp lệ.')
+        else:
+            text=agent(k+'-design','agy',q,f"""Independent QA. Read GEMINI.md and docs/testing/test-strategy.md.
 Derive expected outcomes independently. Read only. Return one fenced go block for {QA}.
 Match the existing package. Prefix all tests TestTask{TASK}. Preserve existing tests.
 Cover the assigned acceptance criteria and {focus}. Synthetic fixtures, injected mocks or loopback only.
 Feedback follows.\n"""+feedback)
-        blocks=re.findall(r'```(?:go|golang)?[ \t]*\n(.*?)\n```',text,re.S)
-        require(len(blocks)==1 and 'func TestTask'+TASK in blocks[0],'Thiếu QA test hợp lệ.')
+            blocks=re.findall(r'```(?:go|golang)?[ \t]*\n(.*?)\n```',text,re.S)
+            require(len(blocks)==1 and 'func TestTask'+TASK in blocks[0],'Thiếu QA test hợp lệ.')
         require(not (q/QA).is_symlink() and (q/QA).resolve().is_relative_to(q),'QA path sai.')
         (q/QA).write_text(blocks[0]+'\n')
         sha=snapshot(q,new,True)
@@ -878,7 +981,7 @@ Controller measurements follow.\n"""+facts+'\nPrior feedback:\n'
         folder,new,msg=impl;d=Path(folder);ensure(d,new)
         if old and not get(k+'-previous'):
             prior=fresh(d,new,k+'-previous');(prior/QA).write_text(old)
-            rc,detail=offline(prior,['go','test','-count=1','-run','^TestTask'+TASK,'./tests/acceptance'])
+            rc,detail=offline(prior,qa_command())
             save(k+'-previous',trim(report(k+'-previous',f'Previous QA exit={rc}\n'+detail),3500))
         if old:feedback+='\n'+get(k+'-previous')
         def review():
@@ -1069,6 +1172,30 @@ def dispatch(op, report_only=False):
     execute(imported['base'] if imported else base,pairs,evidence)
     save('phase','APPROVED')
 
+def review_copy(target):
+    """Create a private review checkout, without applying to the active workspace."""
+    approved = get('approved')
+    require(approved and python_profile(), 'Cần APPROVE và task Python.')
+    impl, qa, checksum = approved
+    require(not target.exists() and not target.is_relative_to(ROOT), 'Cần thư mục review mới bên ngoài repo.')
+    require(head(ROOT)==get('base') and clean(ROOT), 'Baseline đã thay đổi.')
+    for n in range(1,config.max_rounds+1):
+        evidence = get(f'r{n}-qa')
+        if evidence and evidence[1]==qa and evidence[2] and evidence[4].endswith('QA_PASS'):
+            source=Path(evidence[0])
+            ensure(source,qa)
+            require(git(source,'rev-parse',qa+'^')==impl, 'Sai SHA implementation.')
+            patch=git(source,'diff','--binary',get('base'),qa,raw=True)
+            require(hashlib.sha256(patch).hexdigest()==checksum, 'Patch khác checkpoint.')
+            clone(source,target,qa)
+            git(target,'branch',f'qa/TASK-{TASK}-{PROFILE.package}',qa)
+            git(target,'switch','-c',f'feat/TASK-{TASK}-{PROFILE.package}',impl)
+            ensure(target,impl)
+            log('APPROVED REVIEW',target,'base',get('base'),'implementation',impl,'QA',qa)
+            return
+    raise RuntimeError('Thiếu bằng chứng QA đúng SHA.')
+
+
 def main():
     global TASK,HOME,QA,db,PROFILE
     parser=argparse.ArgumentParser(description=__doc__)
@@ -1077,6 +1204,7 @@ def main():
     parser.add_argument('--tournament-id',help='005 live: chọn đúng một giải và trận đầu tiên')
     parser.add_argument('--report-only', action='store_true',
                         help='004 resume: chỉ chạy vòng báo cáo từ evidence và audit đã lưu')
+    parser.add_argument('--review-copy',type=Path,help='Bản sao riêng sau APPROVE, chỉ cho Python run/resume.')
     args=parser.parse_args()
     if args.command == 'live':
         if args.task != '005' or not args.tournament_id:
@@ -1090,6 +1218,9 @@ def main():
     TASK=args.task
     PROFILE=load_profile(TASK)
     QA='reports/pilot.md' if TASK=='004' else f'tests/acceptance/task{TASK}_test.go'
+    if args.review_copy and (args.command not in ('run','resume') or not python_profile()):
+        parser.error('--review-copy chỉ hỗ trợ Python run/resume')
+    if python_profile(): QA=f'tests/acceptance/test_task{TASK}.py'
     require(git(ROOT,'rev-parse','--show-toplevel')==str(ROOT),'Chạy từ root repo.')
     if args.command in ('check', 'run', 'resume', 'live') and not args.report_only:
         load_dotenv(ROOT / '.env')
@@ -1108,6 +1239,7 @@ def main():
         try:
             if args.command in ('run','resume'):save('error',None)
             dispatch(args.command, args.report_only)
+            if args.review_copy:review_copy(args.review_copy.resolve())
         except (Exception,KeyboardInterrupt) as e:
             if args.command in ('run','resume'):save('error',safe_error(e))
             raise
