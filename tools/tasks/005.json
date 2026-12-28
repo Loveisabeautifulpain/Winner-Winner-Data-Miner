@@ -1,0 +1,22 @@
+{
+  "go_dirs": [
+    "cmd/collector",
+    "internal/pubg",
+    "internal/discovery",
+    "internal/storage"
+  ],
+  "extra_files": [],
+  "requires": [
+    "tests/acceptance/task003_test.go",
+    "docs/research/pubg-api.md",
+    "docs/architecture/data-model.md",
+    "docs/testing/fixtures.md"
+  ],
+  "implementation": [
+    "Implement tournament discovery through the existing Go collector with injectable mocks and F005.",
+    "Produce a sanitized capability matrix at runtime outside Git. Keep provenance and Steam fallback.",
+    "Leave unverified live routes disabled. Do not invent endpoints, credentials or quota."
+  ],
+  "qa_focus": "F005, duplicate IDs, empty relationships, matrix per step, 401/429, missing asset, bounded retries, request counts, no credential forwarding, manifest, zero GET on rerun, unchanged Steam fallback",
+  "scope": "Offline scope: test AC1–AC3 and the disabled/unverified behavior of AC4. Report live AC4 as NOT RUN. Mock results are never live evidence. APPROVE applies to the offline patch only."
+}

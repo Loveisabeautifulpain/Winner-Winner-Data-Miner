@@ -33,7 +33,7 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 
 ## Điều kiện vận hành
 
-`tools/wwdm.py` chỉ dispatch 002, 003, 004. Chưa có prompt, allowlist, test runner, checkpoint và apply cho 005–015 hoặc stack mới. Trước giao tự động cần mở rộng controller chung theo ADR 008 trong phạm vi được duyệt riêng, kiểm cả retry/resume và gate QA. Không dùng script legacy. 005 có thể thiết kế mock dựa trên 003, phần live còn cần lệnh chủ dự án, quyền và ngân sách request. Xem [báo cáo 004](../reports/pilot.md) để biết phạm vi số đo tại thời điểm pilot.
+`tools/wwdm.py` hỗ trợ 002–005. [Cấu hình 005](../tools/tasks/005.json) dùng 003 và fixture F005. APPROVE của vòng offline chỉ áp dụng cho patch offline. AC4 live cần giao việc riêng, quyền và ngân sách request. 006–015 chưa đăng ký. Xem [hướng dẫn mở rộng](../README.md#thêm-task-go-offline) trước khi giao tự động. Xem [báo cáo 004](../reports/pilot.md) để biết phạm vi số đo tại thời điểm pilot.
 
 ```mermaid
 flowchart LR
