@@ -18,14 +18,15 @@ Repo gồm bộ đặc tả, collector viết bằng Go và controller điều p
 | TASK-002 · API và telemetry | Đã merge. `discover --live` và `collect` |
 | TASK-003 · Phục hồi và giới hạn tải | Đã merge. Worker, quota, retry, ghi atomic, chạy lại không tải trùng, Dockerfile và replay offline |
 | TASK-004 · Pilot thật | [Pilot](reports/pilot.md) ghi 100/100 cặp. Chủ dự án xác nhận đã hoàn thành |
-| TASK-005–015 · Lộ trình dữ liệu | Chưa có code |
+| TASK-005 · Tournament | Phát triển và QA offline, kiểm chứng live riêng theo AC4 |
+| TASK-006–015 | Xem [bảng công việc](tasks/README.md) |
 
 Bảng này mô tả mã nguồn, không thay cho kết luận nghiệm thu. Lead cập nhật nghiệm thu tại [backlog](tasks/README.md).
 
 ## Khởi động
 
 1. Đọc [quyết định kiến trúc](docs/architecture/decisions.md) và [hướng dẫn collector](services/collector.md).
-2. Xác nhận task được giao trước khi tạo branch. Controller chỉ nhận 002–004.
+2. Xác nhận task được giao trước khi tạo branch. Kiểm tra danh sách task đã cấu hình bằng `python3 tools/wwdm.py --help`.
 3. Dùng controller theo mục [Tự động hóa](#tự-động-hóa). Các prompt bên dưới chỉ dùng khi cần giao việc thủ công, thay `TASK-NNN` bằng task được giao. Đưa cùng một commit cho Antigravity chạy test và Codex review.
 4. Theo dõi [backlog](tasks/README.md). Dùng [mẫu bàn giao](docs/workflow/handoff.md) trong PR. Chỉ chạy live khi có key trong môi trường riêng và người phụ trách yêu cầu chạy.
 
@@ -43,17 +44,17 @@ Bảng này mô tả mã nguồn, không thay cho kết luận nghiệm thu. Lea
 
 ## Tự động hóa
 
-`tools/wwdm.py` là **điểm vào tự động hóa chính thức duy nhất**. Chạy từ root của repo:
+`tools/wwdm.py` là **điểm vào tự động hóa chính thức duy nhất**. Ví dụ cho TASK-005 sau khi commit cấu hình và chuyển sang branch của task. Chạy từ root của repo. Dùng `resume` khi cần tiếp tục và chỉ `apply` khi đã APPROVE.
 
 ```sh
-python3 tools/wwdm.py 004 check
-python3 tools/wwdm.py 004 run
-python3 tools/wwdm.py 004 status
-python3 tools/wwdm.py 004 resume
-python3 tools/wwdm.py 004 apply
+python3 tools/wwdm.py 005 check
+python3 tools/wwdm.py 005 run
+python3 tools/wwdm.py 005 status
+python3 tools/wwdm.py 005 resume
+python3 tools/wwdm.py 005 apply
 ```
 
-Cú pháp chung là `python3 tools/wwdm.py {002,003,004} {check,run,status,resume,apply}`.
+Cú pháp chung là `python3 tools/wwdm.py {002,003,004,005} {check,run,status,resume,apply}`.
 
 | Lệnh | Tác dụng |
 |---|---|
@@ -117,7 +118,7 @@ State nằm ngoài repo, tại `~/.local/state/wwdm/<repo-id>/<task>/`. `<repo-i
 | `state.db` | Checkpoint SQLite, gồm số liệu pilot ở khóa `evidence` |
 | `baseline.txt` | Kết quả kiểm tra baseline |
 | `rN-dev.txt`, `rN-review.txt`, `rN-design.txt`, `rN-qa.txt`, `rN-lead.txt` | Output của agent ở vòng N, kèm file `.stderr` cùng tên |
-| `rN-tests.txt`, `rN-previous.txt` | Test của vòng N và test QA vòng trước, chỉ với 002/003 |
+| `rN-tests.txt`, `rN-previous.txt` | Test của vòng N và test QA vòng trước, với các task Go offline |
 | `rN-*-<số>/` | Bản clone làm việc |
 | `TASK-NNN.patch` | Patch đã duyệt, được kiểm tra SHA-256 khi `apply` |
 | `../lock` | Khóa chung các task, mỗi repo chỉ chạy một controller |
@@ -141,8 +142,37 @@ Controller ẩn output của container collector. Khi Discover hoặc collect l�
 | 002 | Phát triển offline. Claude Code sửa collector, QA viết `tests/acceptance/task002_test.go` |
 | 003 | Như 002 với `task003_test.go`, thêm replay offline mọi cặp trong `WWDM_BRONZE` (mặc định `~/wwdm-collection/data/bronze`). `WWDM_LIMIT` giới hạn số cặp, `0` là tất cả. Hai giá trị được lưu ở lần `run` đầu, đổi biến sau đó không có tác dụng |
 | 004 | Kiểm tra Go và Docker, sau đó Discover theo `WWDM_SHARD` và collect theo batch 1, 10 rồi phần còn thiếu, tới khi đủ 100 cặp hoặc hết 150 ID. Chạy lại không mạng để kiểm tra skipped và checksum. Patch chỉ chứa `reports/pilot.md` |
+| 005 | [Khám phá giải](tasks/TASK-005.md) dùng F005 offline, cần QA của 003. Antigravity trả test `TestTask005...` trong `tests/acceptance/task005_test.go`. Không cần Docker, key, Bronze thật hoặc pilot mới. Kiểm tra AC4 qua lệnh live riêng khi có quyền và hạn mức |
 
 `check` và lần `run` đầu dừng nếu file đầu ra của task đã có trong repo. Vì vậy 002, 003 và 004 hiện không chạy lại được trên `main`, đây là hành vi có chủ đích của controller. Với 004, controller chưa đo trực tiếp số GET và RPM live, báo cáo phải ghi rõ giới hạn này.
+
+### TASK-005 · Kiểm chứng một trận giải
+
+Sau khi có bản collector hỗ trợ tournament trên HEAD, chỉ chạy lệnh sau khi chủ dự án cho phép gọi API thật. Cần khóa trong môi trường riêng hoặc `.env`. Dùng mã giải có trong listing.
+
+```sh
+python3 tools/wwdm.py 005 live --tournament-id cn-lrwa26
+```
+
+- Lệnh này build và chạy regression offline từ HEAD trong clone tạm rồi gọi collector Go cho một giải, trận đầu tiên. Tối đa 4 GET gồm listing, detail, match, asset. Chỉ hai bước đầu dùng khóa. Lưu bản thử riêng dưới `~/wwdm-collection/pilot-005/`, mỗi lần gọi tạo thư mục mới.
+- Xem `runs/live/capability.json` trong thư mục vừa tạo để kiểm tra từng bước. Khi đối soát thành công, `audit.json` ghi SHA, số trận liên kết, byte cặp, số event và kết quả chạy lại cùng snapshot bằng collector tách mạng có bộ đếm HTTP. Chỉ tính đạt khi một cặp được bỏ qua, 0 request, checksum không đổi.
+- Nếu thiếu quyền, quota, asset hoặc liên kết hợp lệ, xem bước lỗi trước khi quyết định chạy lại. Không đưa dữ liệu gốc vào Git. Với 005, `check`, `run`, `resume` và `apply` không tự gọi PUBG. Lệnh live không sửa kết luận QA hay checkpoint triển khai.
+
+### Thêm task Go offline
+
+Controller đọc `tools/tasks/NNN.json` theo mã ba chữ số. Xem [cấu hình 005](tools/tasks/005.json). Với task dùng cùng cách build, test và bàn giao, tạo đặc tả `tasks/TASK-NNN.md` và thêm JSON tương ứng. Dùng danh sách đường dẫn tương đối từ root, không đưa lệnh shell, khóa hoặc dữ liệu thật vào cấu hình.
+
+| Trường | Ý nghĩa |
+|---|---|
+| `requires` | File đầu vào bắt buộc trước khi chạy, không suy từ số task |
+| `go_dirs`, `extra_files` | Thư mục Go dưới cmd/ hoặc internal/ và file bổ sung được cho phép. Patch QA luôn giới hạn ở `tests/acceptance/taskNNN_test.go` |
+| `implementation` | Các dòng hướng dẫn Claude Code, bên cạnh task và hợp đồng |
+| `qa_focus` | Các ca cần kiểm tra độc lập bên cạnh toàn bộ AC |
+| `scope` | Giới hạn áp dụng cho mọi vai trò, có thể để chuỗi rỗng |
+
+Commit cấu hình trước `check` và `run`. Controller ghi cấu hình vào checkpoint khi bắt đầu, từ chối tiếp tục hoặc apply khi cấu hình khác. Checkpoint cũ của 002/003 vẫn đọc được. Các cổng Go test, race, vet, QA và review dùng chung. Replay Bronze 003 và pilot Docker 004 là luồng đặc thù. JSON không cấp quyền live. Task Python, Spark hoặc kiểu kiểm thử mới cần bổ sung hỗ trợ tương ứng vào controller chung.
+
+Kiểm thử controller bằng `python3 -m unittest discover -s tools -p test_wwdm.py -v`. Kiểm tra này dùng mock, không gọi agent hoặc API.
 
 ### Script cũ
 
@@ -166,3 +196,12 @@ Task sau này phải mở rộng `tools/wwdm.py`, không tạo controller riêng
 ## Trạng thái thông tin
 
 **Đã chốt** là định hướng của chủ dự án. **Đối chiếu** có nguồn công khai. **Đề xuất** là mặc định thiết kế có thể thay đổi. **Cần đo** là câu hỏi thực nghiệm. Tất cả ngưỡng, stack và mốc nghiệm thu định lượng trong bản này là đề xuất trừ khi có ghi khác. Ghi thay đổi và bằng chứng vào repo để phiên agent mới không phụ thuộc lịch sử chat.
+
+### Tiếp tục TASK-005 sau khi chuyển checkpoint
+
+Từ root repo chính, dùng `python3 tools/wwdm.py 005 status` để xem cả SHA nguồn và HEAD đích.
+Với checkpoint vòng 4 đã chuyển, `python3 tools/wwdm.py 005 resume` dùng lại clone và cấu hình nguồn đã lưu trong state của repo chính.
+Giữ nguyên branch, HEAD, nội dung và trạng thái chưa stage của các file nền đến khi hoàn tất.
+Controller kiểm tra cả file mới, chạy lại test còn thiếu và tách QA bổ sung vào `tests/acceptance/task005_live_test.go`.
+Chỉ dùng `apply` sau APPROVE. Patch là phần thay đổi so với nền nguồn đã có trong working tree.
+Lệnh `resume` không gọi PUBG. Kiểm chứng live vẫn cần giao việc riêng.
