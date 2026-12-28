@@ -28,3 +28,7 @@
 | Phối hợp đội | Nhiều đồng đội gây damage lên cùng mục tiêu trong cửa sổ ngắn | Không thể suy ra nội dung voice chat hay kế hoạch |
 
 Các hàng trên là backlog nghiên cứu. Không triển khai cùng rule đầu tiên.
+
+## Hợp đồng detector dùng chung
+
+TASK-013 và P06 dùng [episodes](../architecture/data-model.md) với đầu vào, phiên bản và bằng chứng cố định. Tách lỗi tạo cặp, lỗi nhãn và abstention. Đo false positive do hai giao tranh gần nhau, false negative do thiếu hit hoặc đáp trả theo [protocol](../testing/test-strategy.md). Detector mới cần đơn vị, phản ví dụ và tập đánh giá riêng.

@@ -1,22 +1,25 @@
-# TASK-008 · Spark batch và Gold
+# TASK-008 · Simulator Go
 
-FR06 · Q8 · Sau 007 và xác nhận môi trường
+P0 · Data Engineering & Analytics · PLANNED · [PRD](../docs/product/requirements.md) DATA01
 
-## Phạm vi
+Phụ thuộc kỹ thuật gồm 003. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 
-Claude tạo pipelines/spark và benchmark. Gemini đối soát output. Dùng cùng snapshot, phiên bản rule và đơn vị với bản tham chiếu. Chưa xây API hay dashboard.
+## Mục tiêu, đầu vào và đầu ra
 
-## Đọc trước
+M và manifest → chuỗi envelope B qua sink thử, báo cáo phiên. Claude Code chịu trách nhiệm triển khai và unit test trong `cmd/simulator, internal/simulator`. Không dùng replay test của collector hay cần broker.
 
-[HLD](../docs/architecture/high-level-design.md), [Schema](../docs/architecture/data-model.md), [ADR](../docs/architecture/decisions.md)
+Đọc [hợp đồng chính](../docs/architecture/streaming.md), [schema](../docs/architecture/data-model.md), [chỉ số](../docs/product/analytics.md) và [ca offline](../docs/testing/fixtures.md).
 
 ## Acceptance criteria
 
-- [ ] AC1 · Silver Parquet, group theo khóa trận, sort ổn định. Đối chiếu episode ID, nhãn, evidence và số đếm với bản tham chiếu.
-- [ ] AC2 · Gold đúng mẫu số, null khi 0. Rerun cùng snapshot không tăng số dòng. Thay partition không làm đổi kết quả logic.
-- [ ] AC3 · Benchmark tối thiểu hai kích thước nếu đủ mẫu. Ghi phần cứng, số node, phiên bản, thời gian đọc, xử lý, ghi, shuffle, spill và throughput.
-- [ ] AC4 · Phân biệt dữ liệu thật với nhân bản tải thử. Báo cả khi Spark chậm hơn, nêu bottleneck và đề xuất bước tiếp theo.
+- [ ] AC1 · Chọn Steam hoặc giải có nguồn, giữ E và timestamp, tie theo index, ghi reject cho timestamp hỏng.
+- [ ] AC2 · Clock giả kiểm 1x, 5x, 10x, 30x theo lịch tuyệt đối, gap 30 giây ở 10x bằng 3 giây.
+- [ ] AC3 · Hai lần chạy ID phiên khác, chuỗi E như nhau, fixture có seed và clock cố định tái lập được.
+- [ ] AC4 · Đối soát sent, reject, elapsed, throughput, control cuối và trạng thái failed khi sink lỗi.
 
-## Bàn giao
+## Kiểm thử và bàn giao
 
-Dùng [mẫu PR](../docs/workflow/handoff.md). Gemini đối chiếu [chiến lược test](../docs/testing/test-strategy.md) và ChatGPT/Codex review cùng phiên bản.
+- Unit test offline từng phép biến đổi hoặc kiểm tra cấu hình ở trên với ca hợp lệ và ca lỗi. Dùng fixture F008, ghi expected và actual theo AC.
+- Antigravity kiểm độc lập mọi AC theo [protocol](../docs/testing/test-strategy.md). Dựng timeline độc lập có tie và kiểm không đổi checksum Bronze. Giữ patch QA riêng.
+- Với dữ liệu thật chỉ dùng snapshot được phép để đối soát cùng chỉ số, ghi N và sai lệch. Thiếu quyền hoặc nguồn ghi NOT RUN và lý do. Không tự gọi live.
+- Hoàn tất khi đủ bằng chứng AC bắt buộc, regression và QA trên cùng head, Codex tổng hợp theo [review](../docs/workflow/review.md), chủ dự án nghiệm thu. [Handoff](../docs/workflow/handoff.md) ghi SHA, lệnh, phiên bản, fixture, exit code, kết quả đã lọc và finding còn mở.

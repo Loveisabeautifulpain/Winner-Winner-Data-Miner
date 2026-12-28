@@ -1,22 +1,25 @@
-# TASK-007 · Đánh giá độc lập
+# TASK-007 · Spark batch và Gold
 
-FR05 · Sau 006
+P0 · Data Engineering & Analytics · PLANNED · [PRD](../docs/product/requirements.md) FR06
 
-## Phạm vi
+Phụ thuộc kỹ thuật gồm 006. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 
-Gemini chuẩn bị tests/acceptance và reports/semantic-evaluation.md. Người gán nhãn xử lý timeline đã ẩn dự đoán. ChatGPT phân tích lỗi và quyết định phạm vi. Không sửa detector.
+## Mục tiêu, đầu vào và đầu ra
 
-## Đọc trước
+Bronze và oracle 006 → Silver và Gold Parquet bằng PySpark và Spark SQL. Claude Code chịu trách nhiệm triển khai và unit test trong `pipelines/spark`. Không chờ detector hoặc UI. Phiên bản Spark phải qua kiểm tra tương thích ADR 010.
 
-[Protocol](../docs/testing/test-strategy.md), [Rule](../docs/domain/semantic-events.md)
+Đọc [hợp đồng chính](../docs/architecture/high-level-design.md), [schema](../docs/architecture/data-model.md), [chỉ số](../docs/product/analytics.md) và [ca offline](../docs/testing/fixtures.md).
 
 ## Acceptance criteria
 
-- [ ] AC1 · Lưu seed và split theo trận, số mẫu và cách chọn. Tách ca chẩn đoán khỏi tập đo.
-- [ ] AC2 · Ghi số người gán nhãn, đồng thuận, uncertain và phần chưa xác nhận. Không có nhãn người thì để NOT RUN.
-- [ ] AC3 · Báo confusion matrix, precision, recall, F1, coverage và recall toàn phần cho hai rule, xử lý mẫu số 0.
-- [ ] AC4 · Nêu ca sai cụ thể khi có, ảnh hưởng tới phát biểu sản phẩm và quyết định giữ, sửa hoặc thu hẹp rule.
+- [ ] AC1 · Đọc manifest, group theo M, sort ổn định và so từng E với tham chiếu kể cả partition cắt trận.
+- [ ] AC2 · Q8 đúng distinct, tổng damage, mẫu số và null khi 0. Rerun và đổi partition không đổi kết quả logic.
+- [ ] AC3 · Xuất contribution cho mọi chỉ số lịch sử cơ bản, kiểm tổng theo map, mode và phase. Thiếu rule giữ trạng thái unavailable.
+- [ ] AC4 · So byte, scan và số file theo codec và partition trên cùng snapshot. Lỗi ghi không công bố staging.
 
-## Bàn giao
+## Kiểm thử và bàn giao
 
-Dùng [mẫu PR](../docs/workflow/handoff.md). Gemini đối chiếu [chiến lược test](../docs/testing/test-strategy.md) và ChatGPT/Codex review cùng phiên bản.
+- Unit test offline từng phép biến đổi hoặc kiểm tra cấu hình ở trên với ca hợp lệ và ca lỗi. Dùng fixture F007, ghi expected và actual theo AC.
+- Antigravity kiểm độc lập mọi AC theo [protocol](../docs/testing/test-strategy.md). Tính tay hai trận chung team_id và kiểm parity trên snapshot được phép. Giữ patch QA riêng.
+- Với dữ liệu thật chỉ dùng snapshot được phép để đối soát cùng chỉ số, ghi N và sai lệch. Thiếu quyền hoặc nguồn ghi NOT RUN và lý do. Không tự gọi live.
+- Hoàn tất khi đủ bằng chứng AC bắt buộc, regression và QA trên cùng head, Codex tổng hợp theo [review](../docs/workflow/review.md), chủ dự án nghiệm thu. [Handoff](../docs/workflow/handoff.md) ghi SHA, lệnh, phiên bản, fixture, exit code, kết quả đã lọc và finding còn mở.

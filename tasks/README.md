@@ -8,10 +8,53 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 | [002 · API và telemetry](TASK-002.md) | P0 | Claude | 001 | ACCEPTED |
 | [003 · Phục hồi và giới hạn tải](TASK-003.md) | P0 | Claude | 002 | ACCEPTED |
 | [004 · Pilot thật](TASK-004.md) | P0 | Claude + Gemini | 003, key và lệnh chạy live | PLANNED |
-| [005 · Silver](TASK-005.md) | P0 | Claude | 004 xác minh schema | PLANNED |
-| [006 · Third-party](TASK-006.md) | P0 | Claude | 005 | PLANNED |
-| [007 · Đánh giá nhãn](TASK-007.md) | P0 | Gemini + người gán nhãn | 006 | PLANNED |
-| [008 · Spark và Gold](TASK-008.md) | P1 | Claude | 007, môi trường Spark | PLANNED |
+| [005 · Khám phá và thu thập giải](TASK-005.md) | P0 | Claude Code | 003 | PLANNED |
+| [006 · Silver và hồ sơ chất lượng](TASK-006.md) | P0 | Claude Code | 003 | PLANNED |
+| [007 · Spark batch và Gold](TASK-007.md) | P0 | Claude Code | 006 | PLANNED |
+| [008 · Simulator Go](TASK-008.md) | P0 | Claude Code | 003 | PLANNED |
+| [009 · Kafka và Structured Streaming](TASK-009.md) | P0 | Claude Code | 006,008 | PLANNED |
+| [010 · Serving PostgreSQL và đối soát](TASK-010.md) | P0 | Claude Code | 007,009 | PLANNED |
+| [011 · Tổng quan và lịch sử](TASK-011.md) | P0 | Claude Code | 010 | PLANNED |
+| [012 · Giải đấu và trận mô phỏng](TASK-012.md) | P0 | Claude Code | 010 | PLANNED |
+| [013 · Detector chiến thuật và đánh giá](TASK-013.md) | P1 | Claude Code | 007 | PLANNED |
+| [014 · Tích hợp, chất lượng và benchmark](TASK-014.md) | P1 | Claude Code | 011,012,013 | PLANNED |
+| [015 · Tái lập và chuẩn bị phát hành](TASK-015.md) | P1 | Claude Code | 014 | PLANNED |
+
+## Chuyển đổi đặc tả Phase 0
+
+| Task cũ | Nơi tiếp nhận |
+|---|---|
+| 005 Silver Q6 | 006 |
+| 006 detector Q7 | 013 AC1–2 |
+| 007 đánh giá độc lập | 013 AC3–4 và QA riêng |
+| 008 Spark Q8 | 007 batch, 013 parity episode, 014 benchmark |
+
+## Điều kiện vận hành
+
+`tools/wwdm.py` chỉ dispatch 002, 003, 004. Chưa có prompt, allowlist, test runner, checkpoint và apply cho 005–015 hoặc stack mới. Trước giao tự động cần mở rộng controller chung theo ADR 008 trong phạm vi được duyệt riêng, kiểm cả retry/resume và gate QA. Không dùng script legacy. 005 có thể thiết kế mock dựa trên 003, phần live còn cần lệnh chủ dự án, quyền và ngân sách request. 004 có [báo cáo](../reports/pilot.md) nhưng chưa có kết luận nghiệm thu tại đây.
+
+```mermaid
+flowchart LR
+    T001 --> T002 --> T003 --> T004
+    T003 --> T005
+    T003 --> T006
+    T006 --> T007
+    T003 --> T008
+    T006 --> T009
+    T008 --> T009
+    T007 --> T010
+    T009 --> T010
+    T010 --> T011
+    T010 --> T012
+    T007 --> T013
+    T011 --> T014
+    T012 --> T014
+    T013 --> T014
+    T014 --> T015
+    T005 -. dữ liệu giải nếu có .-> T012
+```
+
+Mũi tên liền là phụ thuộc bắt buộc. 006 và 008 dùng Steam. 013 có thể kiểm tra drill-down bằng CLI độc lập với UI, tích hợp tại 014.
 
 Antigravity phụ trách QA độc lập. Codex review và tổng hợp kết quả từng task. TASK-001 của bản phác thảo trước được chia thành 001–004 để tách kiểm thử offline khỏi pilot 100 trận.
 

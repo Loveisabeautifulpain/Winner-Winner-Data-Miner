@@ -35,3 +35,19 @@ Dữ liệu giả. Mỗi dòng là trận riêng, xét riêng episode A–B đ�
 ```
 
 Dùng transport giả thay URL, không gọi tên miền trong fixture. Đây là payload rút gọn cho parser, không đủ xác nhận trận thật. Sinh thêm bản gzip, body cắt giữa chừng, ID sai, asset thiếu và chuỗi status 429 → 200.
+
+## Fixture tổng hợp dự kiến · không dùng payload thật
+
+| ID | Input tối thiểu và oracle |
+|---|---|
+| F005 | Hai ID giải giống nhau, một M liên kết hai lần → một M. Detail 401 hoặc asset 404 → thiếu dữ liệu, không gắn giải cho Steam |
+| F006 | S14 cộng event thiếu _D và loại lạ, thêm Training rỗng → đủ index hoặc reject có lý do, không tính roster Training |
+| F007 | Hai shard cùng ID, damage 10 và 20 → hai trận, tổng 30, không có kill thì kill share null |
+| F008 | Giây 30, 0, 30 và null → index 1,0,2 và reject 3. 5x phát ở giây 0,6,6 |
+| F009 | Start, hit ở giây 60 rồi 59 và lặp 59 cùng E → 1 hit mỗi cửa sổ. Xen trận khác năm vẫn giữ cả hai |
+| F010 | Batch 10, mới 20 → 30 trước/sau phủ. Revision mới thay 20 bằng 15 → 25. Replay hai lần vẫn 25 |
+| F011 | F007 hai map, lọc map đầu → N=1, damage 10. Lọc map thứ ba → rỗng |
+| F012 | Hai đội mỗi đội một người, một kill hợp lệ → một đội sống. Lịch sử trước trận 5, sau trận 50 → chỉ dùng 5 khi đủ N |
+| F013 | S01–S15 cộng hai đội ngoài cùng mốc, chọn index nhỏ khi cùng hợp lệ. Không dùng rule làm nhãn người |
+| F014 | Ghép F007–F013, ngắt sau ghi. Restart khớp lần liền mạch. Tải nhân bản có namespace riêng |
+| F015 | Bộ demo F014 và bản sai checksum → bản sai không thay snapshot hoạt động |

@@ -1,6 +1,6 @@
 # Tổng hợp tính khả thi
 
-| Vấn đề từng đặt ra | Kết luận hiện tại | Bằng chứng còn thiếu |
+| Vấn đề từng đặt ra | Giả thuyết trước pilot | Bằng chứng còn thiếu |
 |---|---|---|
 | Có cần scraping không? | Luồng Samples → Match → Asset → Telemetry dùng API chính thức, đủ để thử pipeline | Chạy thật trên shard chọn và đếm asset lỗi |
 | Có bị giới hạn ở 10 trận/phút? | Quota áp theo endpoint. Với ID sẵn có, tải match và telemetry không trừ quota key | Đo throughput mạng, lỗi CDN, giải nén và ghi đĩa |
@@ -20,6 +20,12 @@ Cố định shard, mốc lấy mẫu, seed và phiên bản. Lưu danh sách ID
 
 ## Nguồn và quyền sử dụng
 
-Đọc [PUBG Developer Terms of Use, API và Intellectual Property Rights](https://developer.pubg.com/tos) trước khi phát hành. Điều khoản cho phép lưu và xử lý dữ liệu gắn với sản phẩm trong phạm vi giấy phép, có hạn chế phân phối dữ liệu độc lập và sử dụng nhãn hiệu. Giữ thông báo sở hữu. Không đưa dump thật, khóa, logo hay tài nguyên bản đồ vào repo công khai. Dùng fixture tự tạo và biểu đồ do nhóm dựng. Mục đích học thuật không tự động miễn các điều khoản. Cửa sổ truy xuất của API và chính sách giữ dữ liệu local là hai vấn đề riêng.
+Đọc [PUBG Developer Terms of Use, API và Intellectual Property Rights](https://developer.pubg.com/tos) trước khi phát hành. Điều khoản cho phép lưu và xử lý dữ liệu gắn với sản phẩm trong phạm vi giấy phép, có hạn chế phân phối dữ liệu độc lập và sử dụng nhãn hiệu. Giữ thông báo sở hữu. Không đưa dump thật, khóa, logo hay tài nguyên bản đồ vào repo công khai. Dùng fixture tự tạo và biểu đồ do nhóm dựng. Cửa sổ truy xuất của API và chính sách giữ dữ liệu local là hai vấn đề riêng.
 
 Xem [hợp đồng API](pubg-api.md) và [giới hạn tín hiệu](telemetry.md).
+
+## Bằng chứng và giới hạn
+
+[Pilot 004](../../reports/pilot.md) ghi 100/100 cặp và 0 GET khi phát lại offline. Thiếu GET/RPM live. GO là đề xuất thu thập, CR-004-01 và CR-004-02 còn chờ đối soát, chưa nghiệm thu.
+
+Chủ dự án báo riêng 1.000 cặp Steam duy nhất, 33.888.528 event, 0 ID trận trùng, 973 cặp đạt kiểm tra hiện hành và 27 cặp Training Mode bị đánh dấu do participant rỗng. Một số `attributes.duration` thiếu tin cậy, nhiều bot ở `airoyale`. Chưa đối soát snapshot này. Không cộng hai mẫu.

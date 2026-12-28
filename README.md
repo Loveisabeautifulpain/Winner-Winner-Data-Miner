@@ -1,29 +1,31 @@
 # Winner Winner Data Miner
 
-**PUBG Tactical Analytics · Big Data · Phase 1 · 25/12/2026**
+**WWDM · Nền tảng phân tích PUBG**
 
-Khi hai đội đang đấu súng, đội thứ ba gây sát thương vào một bên sau bao lâu? Tình huống này xuất hiện ở những giai đoạn nào của trận? Dự án dùng telemetry sau trận để trả lời bằng thống kê nhiều trận và cho phép người xem lần về từng sự kiện gốc.
+[Hai lộ trình](docs/roadmap.md) dùng chung dữ liệu và quy tắc. Ưu tiên lịch sử và luồng mô phỏng trước hồ sơ, khám phá trận, replay 2D và nền tảng phân tán.
+
+Ví dụ chiến thuật — khi hai đội đang đấu súng, đội thứ ba gây sát thương vào một bên sau bao lâu? Tình huống này xuất hiện ở những giai đoạn nào của trận? Dự án dùng telemetry sau trận để trả lời bằng thống kê nhiều trận và cho phép người xem lần về từng sự kiện gốc.
 
 Repo gồm bộ đặc tả, collector viết bằng Go và controller điều phối agent. Dữ liệu thật không nằm trong Git.
 
 ## Trạng thái dự án
 
-Đối chiếu với mã nguồn trên `main` ngày 25/12/2026:
+Đối chiếu với mã nguồn trên `main` tại baseline `e0910f2`.
 
 | Phần | Hiện trạng |
 |---|---|
 | TASK-001 · CLI và snapshot | Đã merge. `discover` từ file Samples hoặc danh sách ID |
 | TASK-002 · API và telemetry | Đã merge. `discover --live` và `collect` |
 | TASK-003 · Phục hồi và giới hạn tải | Đã merge. Worker, quota, retry, ghi atomic, chạy lại không tải trùng, Dockerfile và replay offline |
-| TASK-004 · Pilot thật | Controller đã có. Chưa có `reports/pilot.md`, nên chưa có kết quả pilot để công bố |
-| TASK-005–008 · Silver, Third-party, đánh giá nhãn, Spark | Chưa có code |
+| TASK-004 · Pilot thật | [Pilot](reports/pilot.md) ghi 100/100 cặp, chờ đối soát |
+| TASK-005–015 · Lộ trình dữ liệu | Chưa có code |
 
 Bảng này mô tả mã nguồn, không thay cho kết luận nghiệm thu. Lead cập nhật nghiệm thu tại [backlog](tasks/README.md).
 
 ## Khởi động
 
 1. Đọc [quyết định kiến trúc](docs/architecture/decisions.md) và [hướng dẫn collector](services/collector.md).
-2. Tạo branch cho task, commit mọi thay đổi rồi chạy `python3 tools/wwdm.py 004 check`.
+2. Xác nhận task được giao trước khi tạo branch. Controller chỉ nhận 002–004.
 3. Dùng controller theo mục [Tự động hóa](#tự-động-hóa). Các prompt bên dưới chỉ dùng khi cần giao việc thủ công, thay `TASK-NNN` bằng task được giao. Đưa cùng một commit cho Antigravity chạy test và Codex review.
 4. Theo dõi [backlog](tasks/README.md). Dùng [mẫu bàn giao](docs/workflow/handoff.md) trong PR. Chỉ chạy live khi có key trong môi trường riêng và người phụ trách yêu cầu chạy.
 
@@ -140,7 +142,7 @@ Controller ẩn output của container collector. Khi Discover hoặc collect l�
 | 003 | Như 002 với `task003_test.go`, thêm replay offline mọi cặp trong `WWDM_BRONZE` (mặc định `~/wwdm-collection/data/bronze`). `WWDM_LIMIT` giới hạn số cặp, `0` là tất cả. Hai giá trị được lưu ở lần `run` đầu, đổi biến sau đó không có tác dụng |
 | 004 | Kiểm tra Go và Docker, sau đó Discover theo `WWDM_SHARD` và collect theo batch 1, 10 rồi phần còn thiếu, tới khi đủ 100 cặp hoặc hết 150 ID. Chạy lại không mạng để kiểm tra skipped và checksum. Patch chỉ chứa `reports/pilot.md` |
 
-`check` và lần `run` đầu dừng nếu file đầu ra của task đã có trong repo. Vì vậy 002 và 003 hiện không chạy lại được trên `main`, đây là hành vi có chủ đích của controller. Với 004, controller chưa đo trực tiếp số GET và RPM, báo cáo phải ghi rõ giới hạn này.
+`check` và lần `run` đầu dừng nếu file đầu ra của task đã có trong repo. Vì vậy 002, 003 và 004 hiện không chạy lại được trên `main`, đây là hành vi có chủ đích của controller. Với 004, controller chưa đo trực tiếp số GET và RPM live, báo cáo phải ghi rõ giới hạn này.
 
 ### Script cũ
 
