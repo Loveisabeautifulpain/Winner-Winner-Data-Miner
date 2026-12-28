@@ -17,7 +17,7 @@ Repo gồm bộ đặc tả, collector viết bằng Go và controller điều p
 | TASK-001 · CLI và snapshot | Đã merge. `discover` từ file Samples hoặc danh sách ID |
 | TASK-002 · API và telemetry | Đã merge. `discover --live` và `collect` |
 | TASK-003 · Phục hồi và giới hạn tải | Đã merge. Worker, quota, retry, ghi atomic, chạy lại không tải trùng, Dockerfile và replay offline |
-| TASK-004 · Pilot thật | [Pilot](reports/pilot.md) ghi 100/100 cặp, chờ đối soát |
+| TASK-004 · Pilot thật | [Pilot](reports/pilot.md) ghi 100/100 cặp. Chủ dự án xác nhận đã hoàn thành |
 | TASK-005–015 · Lộ trình dữ liệu | Chưa có code |
 
 Bảng này mô tả mã nguồn, không thay cho kết luận nghiệm thu. Lead cập nhật nghiệm thu tại [backlog](tasks/README.md).

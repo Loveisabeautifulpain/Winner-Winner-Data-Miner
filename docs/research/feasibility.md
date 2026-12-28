@@ -26,6 +26,6 @@ Xem [hợp đồng API](pubg-api.md) và [giới hạn tín hiệu](telemetry.md
 
 ## Bằng chứng và giới hạn
 
-[Pilot 004](../../reports/pilot.md) ghi 100/100 cặp và 0 GET khi phát lại offline. Thiếu GET/RPM live. GO là đề xuất thu thập, CR-004-01 và CR-004-02 còn chờ đối soát, chưa nghiệm thu.
+[Pilot 004](../../reports/pilot.md) ghi 100/100 cặp và 0 GET khi phát lại offline. Thiếu GET/RPM live. Chủ dự án xác nhận TASK-001–004 đã hoàn thành. Báo cáo lưu đề xuất GO cho thu thập và trạng thái CR-004-01, CR-004-02 tại thời điểm lập. Xác nhận hoàn thành không bổ sung số đo hoặc kết quả QA vào báo cáo.
 
 Chủ dự án báo riêng 1.000 cặp Steam duy nhất, 33.888.528 event, 0 ID trận trùng, 973 cặp đạt kiểm tra hiện hành và 27 cặp Training Mode bị đánh dấu do participant rỗng. Một số `attributes.duration` thiếu tin cậy, nhiều bot ở `airoyale`. Chưa đối soát snapshot này. Không cộng hai mẫu.

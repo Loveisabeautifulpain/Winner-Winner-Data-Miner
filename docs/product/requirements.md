@@ -17,7 +17,7 @@ FR giữ ID và tiêu chí gốc trong bảng, task theo [mapping](../../tasks/R
 | ID | Nhóm | Chủ trì và ưu tiên | Phụ thuộc và dữ liệu | Task | Trạng thái | Giá trị và kiểm chứng |
 |---|---|---|---|---|---|---|
 | FR01 | CORE | D P0 | Samples, ID | 001–002, pilot 004 | Đã triển khai | Snapshot tái sử dụng, Q1 · Khám phá trận. ID kèm shard, nguồn và mốc UTC. Trùng ID cùng shard được gộp |
-| FR02 | CORE | D P0 | FR01, match, asset | 002–004 | Collector đã có, pilot chờ duyệt | Phục hồi tránh tải thừa, Q2–Q5, Q9 · Thu thập và phục hồi. Có cặp match và telemetry hợp lệ. Chạy lại bỏ qua cặp hoàn chỉnh, phục hồi phần hỏng |
+| FR02 | CORE | D P0 | FR01, match, asset | 002–004 | Đã hoàn thành theo chủ dự án | Phục hồi tránh tải thừa, Q2–Q5, Q9 · Thu thập và phục hồi. Có cặp match và telemetry hợp lệ. Chạy lại bỏ qua cặp hoàn chỉnh, phục hồi phần hỏng |
 | FR03 | CORE | D P0 | FR02 collector, Bronze | 006 | PLANNED | Truy vết và đối soát Q6 · Chuẩn hóa. Mỗi dòng damage truy về được trận và vị trí trong mảng gốc. Có thống kê lỗi |
 | FR04 | CORE | D P1 | FR03, FR06, Silver | 013 | Thử nghiệm dự kiến | Tìm can thiệp có bằng chứng Q7 · Nhận diện. Nhãn có phiên bản, mốc thời gian, đội tham gia, bằng chứng và lý do loại |
 | FR05 | DATA | D P1 | FR04, episode và nhãn | 013 | PLANNED | Biết sai số hai rule trên holdout · Đánh giá. Báo cáo nhãn người, baseline, lỗi và tỷ lệ không kết luận được |
@@ -27,7 +27,7 @@ FR giữ ID và tiêu chí gốc trong bảng, task theo [mapping](../../tasks/R
 | DATA01 | DATA | D P0 | FR02 collector, Bronze | 008 | PLANNED | Tái hiện thứ tự và khoảng phát theo hệ số |
 | DATA02 | DATA | D P0 | FR03, DATA01, envelope | 009 | PLANNED | Thống kê cửa sổ giữ tổng sau restart |
 | DATA03 | DATA | D P0 | FR06, DATA02, Gold và ledger | 010 | PLANNED | Đọc thống nhất, simulation giữ nguyên lịch sử |
-| DATA04 | DATA | D P0 | DATA03, overview và history | 011 | PLANNED | So cohort với mẫu số sau lọc |
+| DATA04 | DATA | D P0 | DATA03, overview và history | 011 | PLANNED | Đếm người chơi duy nhất và so cohort với mẫu số sau lọc |
 | DATA05 | DATA | D P0 | DATA03, session_view, giải tùy nguồn | 012 | PLANNED | Xem tiến độ và so baseline không rò tương lai |
 | PLATFORM01 | PLATFORM | D P1 | DATA04, DATA05, FR05, FR07, snapshot | 014 | PLANNED | Định cỡ bằng đo lặp và kiểm parity |
 | PLATFORM02 | PLATFORM | D P1 | PLATFORM01, manifest | 015 | PLANNED | Dựng lại offline khớp checksum logic |

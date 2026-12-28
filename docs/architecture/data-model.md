@@ -36,18 +36,20 @@ Quy ước cho bảng mới dưới `silver/` và `gold/` dạng Parquet. M = sh
 | Dataset và nguồn | Một dòng và khóa | Field và kiểm tra |
 |---|---|---|
 | bronze/tournaments/details/{tournament_id}/{run_id}.json từ detail | Một phản hồi gốc mỗi giải/run | JSON bất biến, kiểm ID, sidecar v1 có fetched_at time, sha256, match_keys array M có thể rỗng. Lưu listing theo run riêng |
-| matches từ match attributes và Start/End | M | created_at time?, map?, mode?, duration_s double? dương, duration_source?, roster_valid bool |
+| matches từ match attributes và Start/End | M | created_at time?, start_at time?, end_at time?, map?, mode?, duration_s double? dương, duration_source?, roster_valid bool |
 | participants từ participant | M + participant_id | player_key?, team_id?, kind human/bot/unknown, survival_s double? ≥0. Dùng định danh account giả danh theo shard, không join IGN |
 | teams từ roster | M + team_id | rank int? dương, organization_key? chỉ khi xác minh liên trận |
 | events từ phần tử telemetry | E | event_type từ _T, raw_time? từ _D, event_at time?, phase hoặc unknown, valid_for_combat bool, các field chiến đấu bên dưới nullable |
 | damage_events từ TakeDamage | E | attacker_team?, victim_team?, attacker_key?, victim_key?, damage double? ≥0, damage_type?, weapon_id?, attacker_x_m, attacker_y_m, victim_x_m, victim_y_m đều double? |
-| kill_events từ KillV2 | E | killer_key?, victim_key?, weapon_id?, tách actor được tính kill với finisher_key? |
+| kill_events từ KillV2 | E | killer_key?, victim_key?, weapon_id?, finisher_key?, killer_x_m, killer_y_m, victim_x_m, victim_y_m đều double? tại kill, không thay bằng vị trí knock |
 | knock_events từ MakeGroggy | E | attacker_key?, victim_key?, weapon_id? |
 | revive_events từ Revive | E | reviver_key?, victim_key? |
 | positions từ PlayerPosition | E | player_key?, x_m, y_m, z_m đều double?, kiểm phạm vi map |
 | zones từ GameStatePeriodic hoặc PhaseChange | E | phase, center_x_m, center_y_m, radius_m đều double?, bán kính không âm |
 | rejects từ validation | M + event_index long? + stage + reason | raw_path, null index cho lỗi trận, cho phép M thiếu bản Silver khi lỗi cấu trúc |
 | quality từ kiểm tra | M + feature + event_type | eligible bool, reason?, input_count, accepted_count, rejected_count long, đối soát theo index duy nhất |
+
+Trong một M, player_key có giá trị phải ánh xạ duy nhất tới một participant để nối sự kiện. Nếu mơ hồ, cách ly liên kết và ghi lý do. Không đưa null vào khóa nhóm player_statistics. Lấy start_at và end_at từ LogMatchStart và LogMatchEnd đã kiểm tra. Thiếu mốc thì loại khỏi baseline cần mốc đó.
 
 events chiếu cùng field với damage_events cho rule cũ. Chuẩn hóa cm sang m theo [telemetry](../research/telemetry.md). Chỉ ánh xạ weapon_id bằng bảng mã có phiên bản từ damageCauserName hoặc trường nguồn đã kiểm, giữ unknown. Episode theo khóa đã nêu, index và counts long, evidence_indices array long, thời điểm time, distance_m double?, tỷ lệ double?. Kiểm mọi index thuộc M.
 

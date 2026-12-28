@@ -4,7 +4,7 @@ Mỗi hàng là một mốc demo độc lập theo [DAG](../../tasks/README.md).
 
 | Mốc và mục tiêu | Cần | Đầu vào → đầu ra tái dùng | Kiểm chứng khi ra mốc |
 |---|---|---|---|
-| 001–004 Thu thập tin cậy | Mẫu và quyền pilot | Samples/ID → cặp Bronze và manifest | Rerun không tải lại cặp tốt, có QA và quyết định pilot |
+| 001–004 Thu thập tin cậy | Mẫu và quyền pilot | Samples/ID → cặp Bronze và manifest | [Pilot](../../reports/pilot.md) ghi 0 GET khi rerun offline. Chủ dự án xác nhận hoàn thành |
 | [005 · Khám phá và thu thập giải](../../tasks/TASK-005.md) | 003 | Listing và detail mock hoặc đã xác minh → ma trận khả năng và snapshot Go | Đếm request độc lập và kiểm tra không truyền key tới asset |
 | [006 · Silver và hồ sơ chất lượng](../../tasks/TASK-006.md) | 003 | Manifest Steam → Silver tham chiếu Python JSONL và quality | Tự đếm theo mode và thử checksum sai cùng hai shard trùng ID |
 | [007 · Spark batch và Gold](../../tasks/TASK-007.md) | 006 | Bronze và oracle 006 → Silver và Gold Parquet bằng PySpark và Spark SQL | Tính tay hai trận chung team_id và kiểm parity trên snapshot được phép |

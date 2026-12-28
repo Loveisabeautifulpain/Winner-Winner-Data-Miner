@@ -46,7 +46,7 @@ Dùng transport giả thay URL, không gọi tên miền trong fixture. Đây l�
 | F008 | Giây 30, 0, 30 và null → index 1,0,2 và reject 3. 5x phát ở giây 0,6,6 |
 | F009 | Start, hit ở giây 60 rồi 59 và lặp 59 cùng E → 1 hit mỗi cửa sổ. Xen trận khác năm vẫn giữ cả hai |
 | F010 | Batch 10, mới 20 → 30 trước/sau phủ. Revision mới thay 20 bằng 15 → 25. Replay hai lần vẫn 25 |
-| F011 | F007 hai map, lọc map đầu → N=1, damage 10. Lọc map thứ ba → rỗng |
+| F011 | F007 hai map, lọc map đầu → N=1, damage 10. Lọc map thứ ba → rỗng. Biến thể có hai trận cùng shard với cùng player_key, một khóa giống vậy ở shard khác và một null → hai tài khoản, một participant thiếu khóa |
 | F012 | Hai đội mỗi đội một người, một kill hợp lệ → một đội sống. Lịch sử trước trận 5, sau trận 50 → chỉ dùng 5 khi đủ N |
 | F013 | S01–S15 cộng hai đội ngoài cùng mốc, chọn index nhỏ khi cùng hợp lệ. Không dùng rule làm nhãn người |
 | F014 | Ghép F007–F013, ngắt sau ghi. Restart khớp lần liền mạch. Tải nhân bản có namespace riêng |

@@ -12,7 +12,7 @@ overview và history → Streamlit và Plotly. Claude Code chịu trách nhiệm
 
 ## Acceptance criteria
 
-- [ ] AC1 · Từng biểu đồ hai khu vực đúng tử, mẫu và N fixture sau lọc map, mode và ngày.
+- [ ] AC1 · Từng biểu đồ hai khu vực đúng tử, mẫu và N fixture sau lọc map, mode và ngày. Đếm distinct theo shard và player_key, tách participant thiếu khóa theo F011.
 - [ ] AC2 · Không có dữ liệu, mẫu số 0, thiếu tọa độ và rule có trạng thái riêng, không vẽ số 0 giả.
 - [ ] AC3 · Đổi snapshot cập nhật toàn trang cùng phiên bản. Không gọi API nguồn hay đọc Bronze.
 - [ ] AC4 · Hiện quality, unknown và provenance, không lộ ID gốc.

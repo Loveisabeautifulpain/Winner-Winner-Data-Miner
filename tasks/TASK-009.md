@@ -12,7 +12,7 @@ Publisher A và simulator B → Kafka và contribution tăng dần. Claude Code 
 
 ## Acceptance criteria
 
-- [ ] AC1 · Kiểm key, topic, ack và control bằng broker một node. Backpressure giới hạn queue theo cấu hình.
+- [ ] AC1 · Kiểm key, topic, ack, revision, tra cứu roster và control bằng broker một node. Thiếu roster vẫn đếm event, alive trả unknown. Backpressure giới hạn queue theo cấu hình.
 - [ ] AC2 · Hai ngày lịch sử xen kẽ vẫn đủ event, sai schema vào quarantine. Kiểm biên cửa sổ 60 giây và sự kiện trễ.
 - [ ] AC3 · Dừng sau ghi trước checkpoint, restart cho cùng tổng như chạy liền. Retry không cộng đôi.
 - [ ] AC4 · Đối chiếu state, late correction, cleanup sau grace và incomplete khi mất control. Ghi lag và backlog.

@@ -2,6 +2,8 @@
 
 READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa là còn phụ thuộc. Khi triển khai dùng IN_PROGRESS → REVIEW + QA → CHANGES hoặc ACCEPTED. BLOCKED ghi rõ phần thiếu. Chủ dự án quyết định merge.
 
+**Phạm vi hiện hành** — Chủ dự án xác nhận TASK-001–004 đã hoàn thành. Giữ nguyên bốn dòng lịch sử bên dưới, kể cả trạng thái PLANNED ghi trước pilot ở 004. Backlog triển khai bắt đầu từ TASK-005.
+
 | Task | Priority | Chủ trì | Phụ thuộc | Trạng thái |
 |---|---|---|---|---|
 | [001 · CLI và snapshot](TASK-001.md) | P0 | Claude | Giao baseline | ACCEPTED |
@@ -31,7 +33,7 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 
 ## Điều kiện vận hành
 
-`tools/wwdm.py` chỉ dispatch 002, 003, 004. Chưa có prompt, allowlist, test runner, checkpoint và apply cho 005–015 hoặc stack mới. Trước giao tự động cần mở rộng controller chung theo ADR 008 trong phạm vi được duyệt riêng, kiểm cả retry/resume và gate QA. Không dùng script legacy. 005 có thể thiết kế mock dựa trên 003, phần live còn cần lệnh chủ dự án, quyền và ngân sách request. 004 có [báo cáo](../reports/pilot.md) nhưng chưa có kết luận nghiệm thu tại đây.
+`tools/wwdm.py` chỉ dispatch 002, 003, 004. Chưa có prompt, allowlist, test runner, checkpoint và apply cho 005–015 hoặc stack mới. Trước giao tự động cần mở rộng controller chung theo ADR 008 trong phạm vi được duyệt riêng, kiểm cả retry/resume và gate QA. Không dùng script legacy. 005 có thể thiết kế mock dựa trên 003, phần live còn cần lệnh chủ dự án, quyền và ngân sách request. Xem [báo cáo 004](../reports/pilot.md) để biết phạm vi số đo tại thời điểm pilot.
 
 ```mermaid
 flowchart LR
