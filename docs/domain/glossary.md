@@ -15,3 +15,9 @@
 | Ambiguous | Có nhiều cách lý giải hoặc thiếu dữ kiện quan trọng |
 | Ground truth | Nhãn tham chiếu do người xem độc lập thống nhất, kèm bằng chứng và giới hạn |
 | Evidence | Các index gốc để kiểm tra lại nhãn trong telemetry của đúng trận |
+
+## Dữ liệu và thời gian
+
+- Snapshot đóng băng đầu vào theo manifest và checksum, độc lập phiên bản mã.
+- Canonical gồm lịch sử chuẩn và phần mới chưa đưa vào batch. Simulation là lần phát lại riêng theo simulation_id. Live chỉ trạng thái luồng đang chạy, luôn ghi nguồn.
+- Eligibility là điều kiện cho từng chỉ số sau kiểm tra cấu trúc.

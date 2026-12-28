@@ -2,7 +2,7 @@
 
 Nguồn chính là [PUBG Featured Apps](https://developer.pubg.com/featured_apps?locale=en). Danh mục mô tả tính năng tại thời điểm được giới thiệu. Trạng thái hoạt động, độ chính xác và quy mô backend của từng app chưa được kiểm thử.
 
-| Nhóm | Sản phẩm và khả năng công khai | Quyết định cho đồ án |
+| Nhóm | Sản phẩm và khả năng công khai | Quyết định cho WWDM |
 |---|---|---|
 | Thống kê cá nhân | PUBG Lookup có damage, kill và vũ khí. DAK.GG có xếp hạng và lịch sử. OP.GG là mốc tham khảo về stats | Dùng thống kê cơ bản để đối soát pipeline. Không cạnh tranh bằng số trang profile |
 | Replay | [pubg.sh](https://pubg.sh/) thể hiện trận đấu 2D. PUBG-Replay.com được giới thiệu với replay 3D | Timeline tối giản đủ kiểm tra ai gây sát thương cho ai. Hoãn dựng replay đầy đủ |
@@ -16,3 +16,5 @@ Nguồn chính là [PUBG Featured Apps](https://developer.pubg.com/featured_apps
 Người dùng có thể lọc hàng loạt giao tranh theo điều kiện quan sát được, xem từng bằng chứng rồi kiểm tra tỷ lệ sai trên tập gán nhãn. Giá trị cần chứng minh nằm ở việc kết hợp ba thao tác này. Chưa đủ bằng chứng để tuyên bố không đối thủ nào có tính năng tương tự.
 
 PUBG Search và PUBG.AI từng được nhắc khi khảo sát. Chưa dùng hai tên này làm căn cứ quyết định vì chưa xác nhận được mô tả sản phẩm tương ứng. Không giao Claude khảo sát lại.
+
+Thống kê định hướng P01–P03, replay và bản đồ P04–P05, khám phá tình huống và huấn luyện P06–P07 trong [lộ trình sản phẩm](../roadmaps/product-platform.md). So sánh giải đấu cần xác minh nguồn và cách tính điểm.

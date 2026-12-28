@@ -15,7 +15,7 @@ Samples cập nhật theo platform mỗi 24 giờ. Bỏ filter để lấy mẫu
 
 ## Ngân sách request
 
-Mặc định 10 RPM cho phát triển. **50 RPM là mức mong muốn trong trao đổi xin tăng quota, chưa xác minh được phê duyệt.** Với 1 lần gọi Samples trả đủ 100 ID mới, mỗi trận có 1 asset, cold run không retry cần 201 GET, chỉ 1 GET tính quota. Điều đó không bảo đảm tải xong trong một phút.
+Mặc định 10 RPM cho phát triển. 50 RPM chưa được xác minh. Với 1 lần gọi Samples trả đủ 100 ID mới, mỗi trận có 1 asset, cold run không retry cần 201 GET, chỉ 1 GET tính quota. Điều đó không bảo đảm tải xong trong một phút.
 
 - Một limiter trong tiến trình cho mọi endpoint dùng cùng key. Đọc `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` (Unix seconds). Không vượt mức cấu hình hoặc mức server báo. Khi remaining bằng 0 thì chờ reset. Nếu thiếu header, dùng giới hạn local 10 lần trong cửa sổ trượt 60 giây.
 - Worker pool mặc định 2, timeout mỗi lần thử 60 giây, tối đa 3 lần thử tính cả lần đầu. 429 tôn trọng Retry-After và reset hợp lệ, lấy thời điểm muộn hơn. Thiếu cả hai thì chờ 60 giây. 5xx hoặc lỗi mạng tạm thời dùng backoff 1 rồi 2 giây cộng jitter 0–500 ms. Cho phép hủy khi đang chờ.
@@ -23,3 +23,23 @@ Mặc định 10 RPM cho phát triển. **50 RPM là mức mong muốn trong tra
 - Chỉ dùng HTTPS cho live, tách client có key và client tải file. Không chuyển Authorization khi redirect. Che URL có query và token trong lỗi. Giải nén đúng một lần. Giới hạn kích thước giải nén bằng cấu hình, ghi lỗi nếu vượt. Kiểm tra schema thật trong smoke test trước khi mở rộng.
 
 Nếu chạy nhiều replica cùng key, chuyển limiter sang cơ chế chia sẻ trước khi nhân bản collector.
+
+## Tournament · TASK-005
+
+[Changelog v22.0.3](https://documentation.pubg.com/en/changelog/changelog.html#v22-0-3) ghi đã bỏ endpoint giải và trận giải. Chủ dự án quan sát một phản hồi `GET /tournaments` có xác thực với 1.237 ID khác nhau giai đoạn 2018–2026, gồm `cn-lrwa26`, `as-pgc26gf`, `as-pgc26sf`, `as-pgc26s1`. Liệt kê được một lần không bảo đảm hỗ trợ công khai.
+
+```mermaid
+sequenceDiagram
+    participant D as Go discovery
+    participant P as PUBG
+    participant C as Collector
+    D->>P: GET /tournaments
+    opt Có quyền và xác nhận route
+        D->>P: Chi tiết và quan hệ trận
+        D->>C: Snapshot ID và nguồn
+        C->>P: Match rồi asset tham chiếu
+    end
+    D->>D: Ghi ma trận kể cả phần thiếu
+```
+
+Mỗi hàng ghi mock/live, UTC, phạm vi mẫu, HTTP status, số thử/thành công, trường thiếu, lý do và kết luận observed/unsupported/unknown. Tách listing, detail, quan hệ, ID trận, lấy match, asset, tải telemetry, retention theo tuổi, quyền từng bước, quota, khác biệt schema và độ đủ metadata. 401/429 hoặc một mẫu cũ lỗi chưa chứng minh endpoint bị bỏ. Chỉ probe khi được giao live với hạn mức rõ ràng. Giữ nguồn Steam khi thiếu dữ liệu giải, kể cả Ranked.

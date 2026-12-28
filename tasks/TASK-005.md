@@ -1,22 +1,25 @@
-# TASK-005 · Chuẩn hóa Silver
+# TASK-005 · Khám phá và thu thập giải
 
-FR03 · Q6 · Sau 004
+P0 · Data Engineering & Analytics · PLANNED · [PRD](../docs/product/requirements.md) CORE01
 
-## Phạm vi
+Phụ thuộc kỹ thuật gồm 003. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 
-Claude tạo pipelines/normalize và unit test Python. Đọc manifest hoàn chỉnh, xuất JSONL Silver và báo cáo chất lượng. Không thay đổi Bronze.
+## Mục tiêu, đầu vào và đầu ra
 
-## Đọc trước
+Listing và detail mock hoặc đã xác minh → ma trận khả năng và snapshot Go. Claude Code chịu trách nhiệm triển khai và unit test trong `cmd/collector, internal/discovery, internal/pubg, internal/storage`. Dùng lại limiter, xác thực, chọn asset và ghi manifest của collector. Lưu listing, detail và liên kết theo schema ngoài Git. Không suy đoán route hay quota.
 
-[Schema](../docs/architecture/data-model.md), [Telemetry](../docs/research/telemetry.md)
+Đọc [hợp đồng chính](../docs/research/pubg-api.md), [schema](../docs/architecture/data-model.md), [chỉ số](../docs/product/analytics.md) và [ca offline](../docs/testing/fixtures.md).
 
 ## Acceptance criteria
 
-- [ ] AC1 · Một trận fixture có event sai thứ tự, null, loại lạ. Giữ event_index gốc, sort ổn định và không làm mất dòng không giải thích được.
-- [ ] AC2 · Kiểm tra 3000 cm thành 30 m, UTC, team scope theo trận, phase unknown khi thiếu mốc. Không dùng dữ liệu phase tương lai.
-- [ ] AC3 · Đếm accepted và rejected theo lý do, kiểm tra tổng bằng input. Báo tỷ lệ đủ team, location và timestamp.
-- [ ] AC4 · Chạy lại cùng snapshot cho cùng dữ liệu logic. Đối soát thủ công ít nhất một trận thật với index raw khi có quyền.
+- [ ] AC1 · Mock ID lặp và quan hệ rỗng cho danh sách distinct và không sinh trận giả.
+- [ ] AC2 · Mỗi bước có hàng ma trận kể cả unsupported, 401, 429 và asset thiếu. Che bí mật, giới hạn retry.
+- [ ] AC3 · Nhánh mock đầy đủ đi qua collector, kiểm manifest và rerun không tải lại. Nhánh thiếu giữ nguyên Steam.
+- [ ] AC4 · Khi được cấp phép đối chiếu từng bước live và chỉ bật đường dẫn có bằng chứng.
 
-## Bàn giao
+## Kiểm thử và bàn giao
 
-Dùng [mẫu PR](../docs/workflow/handoff.md). Gemini đối chiếu [chiến lược test](../docs/testing/test-strategy.md) và ChatGPT/Codex review cùng phiên bản.
+- Unit test offline từng phép biến đổi hoặc kiểm tra cấu hình ở trên với ca hợp lệ và ca lỗi. Dùng fixture F005, ghi expected và actual theo AC.
+- Antigravity kiểm độc lập mọi AC theo [protocol](../docs/testing/test-strategy.md). Đếm request độc lập và kiểm tra không truyền key tới asset. Giữ patch QA riêng.
+- Với dữ liệu thật chỉ dùng snapshot được phép để đối soát cùng chỉ số, ghi N và sai lệch. Thiếu quyền hoặc nguồn ghi NOT RUN và lý do. Chỉ chạy live khi có giao việc riêng, hạn mức và quyền ngoài Git.
+- Hoàn tất khi đủ bằng chứng AC bắt buộc, regression và QA trên cùng head, Codex tổng hợp theo [review](../docs/workflow/review.md), chủ dự án nghiệm thu. [Handoff](../docs/workflow/handoff.md) ghi SHA, lệnh, phiên bản, fixture, exit code, kết quả đã lọc và finding còn mở.
