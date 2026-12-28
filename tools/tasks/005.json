@@ -13,10 +13,11 @@
     "docs/testing/fixtures.md"
   ],
   "implementation": [
-    "Implement tournament discovery through the existing Go collector with injectable mocks and F005.",
-    "Produce a sanitized capability matrix at runtime outside Git. Keep provenance and Steam fallback.",
-    "Leave unverified live routes disabled. Do not invent endpoints, credentials or quota."
+    "Extend the existing Go tournament discovery and collector in place. Preserve mock APIs/default disabled behavior and Steam. Keep the change small. No agent may run live or see secrets/data.",
+    "Explicit CLI: collector tournaments --live --tournament-id ID --run-id ID --data-dir DIR. Only one selected tournament, only its FIRST distinct match. Fixed GET https://api.pubg.com/tournaments then /tournaments/{id} (key from PUBG_API_KEY only to these), /shards/tournament/matches/{matchID} (no key), referenced HTTPS telemetry asset (no key, allow telemetry-cdn.pubg.com or telemetry-cdn.playbattlegrounds.com only). Reject redirects; hard cap 4 network GETs incl retries. Keep mock retry tests. Do not allow arbitrary live routes. No logging identifiers, URL, body or key.",
+    "Save full raw listing/detail plus sidecars, scoped snapshot source tournament_live, one verified pair with sources.jsonl and capability.json (live evidence, per-stage counts, never claim unsampled coverage). Preserve scope across rerun; do not count out-of-scope matches as missing. Fail nonzero when selected linkage or collection incomplete. Controller will independently run existing Go collector on that snapshot offline for zero-GET verification.",
+    "Fix CR-005-11: label outgoing fetch by actual operation not URL (e.g. request context in pubg.fetcher.get), preserve redirect accounting, include same-prefix asset unit regression. Fix CR-005-12: incomplete on conflicting owners in Run/Rerun, retain null owner and dedup. Add focused unit tests for both, and mock live selection, bounds and key isolation. Keep existing tests."
   ],
-  "qa_focus": "F005, duplicate IDs, empty relationships, matrix per step, 401/429, missing asset, bounded retries, request counts, no credential forwarding, manifest, zero GET on rerun, unchanged Steam fallback",
-  "scope": "Offline scope: test AC1–AC3 and the disabled/unverified behavior of AC4. Report live AC4 as NOT RUN. Mock results are never live evidence. APPROVE applies to the offline patch only."
+  "qa_focus": "Existing F005, AC1–AC4. Add focused independent tests for same-prefix asset accounting, conflicting owners, opt-in CLI, rate and credential boundaries. Keep previous QA, avoid duplicating unchanged tests. One Go block for the requested file only.",
+  "scope": "Agents work offline using F005. AC4 routes above verified by owner-authorized separate probe (four HTTP 200). Only the controller may run live on explicit request. Mark any live checks without controller evidence NOT RUN. Prioritize reproducible AC failures and actual integrity or credential risks; label purely speculative improvements non-blocking."
 }

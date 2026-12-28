@@ -1,7 +1,7 @@
 // Package pubg reads matches from the PUBG API and stores them as Bronze files.
 //
-// The API key lives only in SamplesClient. Client, which fetches matches and
-// telemetry, never sees it. Every request is made once: retries, rate limiting
+// The API key lives only in SamplesClient and TournamentClient. Client, which
+// fetches matches and telemetry, never sees it. Every request is made once: retries, rate limiting
 // and concurrency belong to internal/collector.
 package pubg
 
@@ -50,6 +50,7 @@ const (
 	ReasonUnavailable     = "unavailable"      // 404 on a match
 	ReasonRateLimited     = "rate_limited"     // 429
 	ReasonRedirectRefused = "redirect_refused" // Samples redirect, non-HTTPS target or too many hops
+	ReasonRequestRefused  = "request_refused"  // not sent, see ErrRequestRefused
 	ReasonNetwork         = "network_error"
 	ReasonTimeout         = "timeout"
 	ReasonCanceled        = "canceled"
@@ -123,8 +124,8 @@ type Payload struct {
 	DownloadedBytes int64
 }
 
-// SamplesClient lists sample matches. It is the only holder of the API key and
-// refuses every redirect, so the key cannot leave the API host.
+// SamplesClient lists sample matches. It holds the API key and refuses every
+// redirect, so the key cannot leave the API host.
 type SamplesClient struct {
 	key   string
 	fetch fetcher
@@ -132,17 +133,25 @@ type SamplesClient struct {
 
 // NewSamplesClient rejects a key that is empty or not a plain token.
 func NewSamplesClient(apiKey string, opts Options) (*SamplesClient, error) {
+	if err := checkKey(apiKey); err != nil {
+		return nil, err
+	}
+	return &SamplesClient{key: apiKey, fetch: newFetcher(opts, noRedirect)}, nil
+}
+
+func checkKey(apiKey string) error {
 	if apiKey == "" {
-		return nil, errors.New("API key is not set")
+		return errors.New("API key is not set")
 	}
 	for _, r := range apiKey {
 		if r <= ' ' || r > '~' || r == '"' || r == '\\' {
-			return nil, errors.New("API key contains whitespace, quotes or other invalid characters")
+			return errors.New("API key contains whitespace, quotes or other invalid characters")
 		}
 	}
-	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &SamplesClient{key: apiKey, fetch: newFetcher(opts, noRedirect)}, nil
+	return nil
 }
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // MatchIDs returns sample match IDs in order and with duplicates. A zero
 // createdAtStart omits the filter and asks for the latest sample.
@@ -292,8 +301,19 @@ func newFetcher(opts Options, redirect func(*http.Request, []*http.Request) erro
 	}
 }
 
+type stageKey struct{}
+
+// StageOf returns the stage a request of this package belongs to, for use in a
+// transport. A redirected request has the stage of the one it started from. The
+// URL proves nothing: an asset may be anywhere, also under the match route.
+func StageOf(req *http.Request) string {
+	stage, _ := req.Context().Value(stageKey{}).(string)
+	return stage
+}
+
 // get makes one GET. The Authorization header is set only if key is not empty.
 func (f fetcher) get(ctx context.Context, stage, target, key string) (Payload, error) {
+	ctx = context.WithValue(ctx, stageKey{}, stage)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return Payload{}, &Error{Stage: stage, Reason: ReasonNetwork, Detail: "cannot build request"}
@@ -326,15 +346,17 @@ func (f fetcher) get(ctx context.Context, stage, target, key string) (Payload, e
 
 func statusError(stage string, status int) *Error {
 	e := &Error{Stage: stage, Reason: fmt.Sprintf("http_%d", status), status: status}
+	// Requests at these stages carry the API key.
+	keyed := stage == StageSamples || stage == StageTournaments || stage == StageTournament
 	switch {
 	case status == http.StatusTooManyRequests:
 		e.Reason = ReasonRateLimited
 	case stage == StageMatch && status == http.StatusNotFound:
 		e.Reason = ReasonUnavailable
-	case stage == StageSamples && (status == http.StatusUnauthorized || status == http.StatusForbidden):
+	case keyed && (status == http.StatusUnauthorized || status == http.StatusForbidden):
 		e.Reason = ReasonUnauthorized
 		e.Detail = fmt.Sprintf("HTTP %d, check the API key", status)
-	case stage == StageSamples && status >= 300 && status < 400:
+	case keyed && status >= 300 && status < 400:
 		e.Reason = ReasonRedirectRefused
 	}
 	return e
@@ -345,6 +367,8 @@ func transportError(stage string, err error) error {
 	switch {
 	case errors.Is(err, errRedirect):
 		return &Error{Stage: stage, Reason: ReasonRedirectRefused}
+	case errors.Is(err, ErrRequestRefused):
+		return &Error{Stage: stage, Reason: ReasonRequestRefused}
 	case errors.Is(err, context.Canceled):
 		return &Error{Stage: stage, Reason: ReasonCanceled, cause: context.Canceled}
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():

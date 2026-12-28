@@ -17,13 +17,17 @@ import (
 
 	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/collector"
 	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/discovery"
+	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/discovery/tournament"
 	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/limiter"
 	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/pubg"
+	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/storage"
 )
 
 const usage = `usage:
   collector discover --shard SHARD (--input FILE | --ids FILE | --live [--created-at-start TIME]) --run-id ID [--data-dir DIR]
-  collector collect --snapshot FILE --run-id ID [--data-dir DIR] [--workers N] [--timeout DURATION] [--max-body-bytes N]`
+  collector collect --snapshot FILE --run-id ID [--data-dir DIR] [--workers N] [--timeout DURATION] [--max-body-bytes N]
+  collector tournaments --run-id ID [--data-dir DIR]   (live access is disabled; only writes the capability matrix)
+  collector tournaments --live --tournament-id ID --run-id ID [--data-dir DIR]   (first match of one tournament, at most 4 requests)`
 
 // version is set by -ldflags "-X main.version=..." in builds without VCS data.
 var version = ""
@@ -74,6 +78,8 @@ func runWith(args []string, stdout, stderr io.Writer, d deps) int {
 			return runDiscover(args[1:], stdout, stderr, d)
 		case "collect":
 			return runCollect(args[1:], stdout, stderr, d)
+		case "tournaments":
+			return runTournaments(args[1:], stdout, stderr, d)
 		}
 	}
 	fmt.Fprintln(stderr, usage)
@@ -166,6 +172,19 @@ func runCollect(args []string, stdout, stderr io.Writer, d deps) int {
 		fmt.Fprintf(stderr, "collect: %s: %v\n", *snapshot, err)
 		return exitError
 	}
+	for _, source := range []struct {
+		name string
+		err  error
+	}{
+		{discovery.SourceTournamentMock, pubg.ErrTournamentLiveDisabled},
+		{discovery.SourceTournamentLive, errors.New("collect never downloads them, use tournaments --live")},
+	} {
+		if n := missingPairs(records, source.name, *dataDir); n > 0 {
+			fmt.Fprintf(stderr, "collect: nothing was collected: %d matches from %s are not complete on disk: %v\n",
+				n, source.name, source.err)
+			return exitError
+		}
+	}
 	report, err := collector.Run(d.ctx, records, *dataDir, *runID, collector.Options{
 		Transport:     d.transport,
 		Clock:         d.clock,
@@ -192,6 +211,106 @@ func runCollect(args []string, stdout, stderr io.Writer, d deps) int {
 		return exitError
 	}
 	return exitOK
+}
+
+// missingPairs counts the distinct matches from a tournament source that
+// collector.Run would have to download, wholly or in part. Such IDs must not
+// reach the network from here: those of a mock never, and live ones only within
+// the bounds of tournaments --live. A match that is also listed under another
+// source counts.
+func missingPairs(records []discovery.Record, source, dataDir string) int {
+	store := storage.New(dataDir)
+	type key struct{ shard, matchID string }
+	missing := map[key]bool{}
+	for _, r := range records {
+		if r.Source == source && !pairIsGood(store, r.Shard, r.MatchID) {
+			missing[key{r.Shard, r.MatchID}] = true
+		}
+	}
+	return len(missing)
+}
+
+// pairIsGood applies the conditions under which collector.Run skips a match.
+func pairIsGood(store *storage.Store, shard, matchID string) bool {
+	manifest, ok := store.Manifest(shard, matchID)
+	if !ok {
+		return false
+	}
+	match, err := store.Read(storage.Matches, shard, matchID)
+	if err != nil || storage.DigestOf(match) != manifest.Match() {
+		return false
+	}
+	if _, err := pubg.CheckMatch(match, shard, matchID); err != nil {
+		return false
+	}
+	return store.Verify(storage.Telemetry, shard, matchID, manifest.Telemetry())
+}
+
+// runTournaments without --live never sends a request or reads the key. It
+// writes a matrix that says so and always fails.
+func runTournaments(args []string, stdout, stderr io.Writer, d deps) int {
+	flags := flag.NewFlagSet("tournaments", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dataDir := flags.String("data-dir", "data", "data root")
+	runID := flags.String("run-id", "", "new run ID (required)")
+	live := flags.Bool("live", false, "call the PUBG tournament API using the key in "+apiKeyEnv+"; requires --tournament-id")
+	tournamentID := flags.String("tournament-id", "", "with --live: the tournament whose first match is collected")
+	if err := flags.Parse(args); err != nil {
+		return parseExit(err)
+	}
+	err := checkArgs(flags.Args(), *runID, *dataDir)
+	switch {
+	case err != nil:
+	case *live:
+		err = discovery.ValidateComponent("--tournament-id", *tournamentID)
+	case givenFlags(flags)["tournament-id"]:
+		err = errors.New("--tournament-id requires --live")
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "tournaments: %v\n%s\n", err, usage)
+		return exitUsage
+	}
+	if *live {
+		return runTournamentLive(*tournamentID, *runID, *dataDir, stdout, stderr, d)
+	}
+	report, err := tournament.Run(d.ctx, tournament.Options{
+		DataDir: *dataDir, RunID: *runID, Collector: collector.Options{Clock: d.clock},
+	})
+	if report.Matrix.RunID != "" {
+		fmt.Fprintf(stdout, "capability matrix in %s\n", tournament.MatrixPath(*dataDir, *runID))
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "tournaments: %v\n", err)
+		return exitError
+	}
+	return exitOK
+}
+
+// runTournamentLive prints no tournament or match ID. Errors after the start
+// can hold a file path with one, so only their kind is printed.
+func runTournamentLive(tournamentID, runID, dataDir string, stdout, stderr io.Writer, d deps) int {
+	report, err := tournament.RunLive(d.ctx, tournament.LiveOptions{
+		DataDir: dataDir, RunID: runID, TournamentID: tournamentID, APIKey: d.getenv(apiKeyEnv),
+		Collector: collector.Options{Transport: d.transport, Clock: d.clock, Version: buildVersion()},
+	})
+	if report.Matrix.RunID == "" { // refused before the first request
+		fmt.Fprintf(stderr, "tournaments: %v\n", err)
+		return exitError
+	}
+	fmt.Fprintf(stdout, "capability matrix in %s\n", tournament.MatrixPath(dataDir, runID))
+	switch {
+	case d.ctx.Err() != nil:
+		fmt.Fprintln(stderr, "tournaments: canceled")
+	case err != nil:
+		fmt.Fprintln(stderr, "tournaments: stopped by a local storage failure")
+	case !report.Complete:
+		fmt.Fprintln(stderr, "tournaments: the selected match is incomplete; the capability matrix has the reasons")
+	case report.Matrix.LiveVerification == tournament.LiveSampleIncomplete:
+		fmt.Fprintln(stderr, "tournaments: stored files of unverified origin were reused, so the live sample is incomplete; use a new data root")
+	default:
+		return exitOK
+	}
+	return exitError
 }
 
 // buildVersion is the injected version, else the commit Go recorded, else dev.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""python3 tools/wwdm.py TASK {check,run,status,resume,apply,audit}
+"""python3 tools/wwdm.py TASK {check,run,status,resume,apply,audit,live}
 tools/tasks/NNN.json: offline Go development. 004: Docker pilot (default steam). run/resume use live
-PUBG API for 004 only. Set PUBG_API_KEY in .env or the shell. check never calls PUBG.
+PUBG API for 004 only. 005 live --tournament-id ID is a separate opt-in probe. Set PUBG_API_KEY in .env or the shell. check never calls PUBG.
 Only apply changes your checkout. No stage/commit/branch change in your repo.
 State is per repository and task. Legacy scripts and states are untouched.
 004 audit: remeasure completed pilot offline on a temporary copy (no agents).
@@ -388,11 +388,12 @@ def build(R):
         require([x['match_id'] for x in rows(data/'runs/smoke/ids.jsonl')]==['m1','m2'],'Snapshot smoke sai.')
     print('PASS Go + Docker discover offline. Chưa gọi PUBG.')
     return img
-def verify(root,mid):
+def verify(root,mid,shard=None):
+    shard=shard or config.shard
     bronze=root/'bronze'
-    def file(sub):return bronze/sub/config.shard/(mid+'.json')
+    def file(sub):return bronze/sub/shard/(mid+'.json')
     m=read(file('manifests'))
-    require(m['status']=='complete' and m['match_id']==mid and m['shard']==config.shard,'Manifest sai.')
+    require(m['status']=='complete' and m['match_id']==mid and m['shard']==shard,'Manifest sai.')
     paths=[file('matches'),file('telemetry')]
     for p,k in zip(paths,['match','telemetry']):
         require(p.stat().st_size==m[k+'_bytes'] and digest(p)==m[k+'_sha256'],'Checksum hoặc kích thước sai.')
@@ -404,6 +405,99 @@ def verify(root,mid):
         a=e.get('attacker') or {};v=e.get('victim') or {};loc=v.get('location') or {}
         return all(type(x) in (int,float) for x in (a.get('teamId'),v.get('teamId'),loc.get('x'),loc.get('y'),e.get('damage'))) and a['teamId']!=v['teamId'] and e['damage']>0
     return sum(p.stat().st_size for p in paths),len(events),squad,squad and any(map(hit,events)),m['match_sha256'],m['telemetry_sha256']
+
+def tournament_evidence(root, tid):
+    """Validate the single-match scope without logging response bodies or IDs."""
+    run = root / 'runs' / 'live'
+    matrix = read(run / 'capability.json')
+    require(matrix.get('live_verification') == 'SAMPLE_COMPLETE', 'Mẫu live chưa hoàn chỉnh.')
+    steps = {row['step']: row for row in matrix['steps']}
+    counts = {}
+    for step in ('listing', 'detail', 'match', 'telemetry'):
+        row = steps[step]
+        require(row['evidence'] == 'live' and row['requests'] == 1
+                and row['http_status'] == {'200': 1} and row['succeeded'] == 1,
+                'Thiếu bằng chứng live tại bước '+step)
+        counts[step] = row['requests']
+    snapshot = rows(run / 'ids.jsonl')
+    require(len(snapshot) == 1 and snapshot[0]['shard'] == 'tournament'
+            and snapshot[0]['source'] == 'tournament_live', 'Snapshot live sai phạm vi.')
+    mid = snapshot[0]['match_id']
+    require(re.fullmatch('[A-Za-z0-9_-]+', mid), 'ID trận không hợp lệ.')
+    docs = root / 'bronze' / 'tournaments'
+    listing = docs / 'listings' / 'live.json'
+    detail = docs / 'details' / tid / 'live.json'
+    for path in (listing, detail):
+        sidecar = read(path.with_suffix('.manifest.json'))
+        require(sidecar['evidence'] == 'live' and sidecar['sha256'] == digest(path)
+                and sidecar['bytes'] == path.stat().st_size, 'Sidecar không khớp raw.')
+    listed = {item['id'] for item in read(listing)['data']}
+    tournament = read(detail)['data']
+    matches = tournament['relationships']['matches']['data']
+    require(tid in listed and tournament['id'] == tid and matches and matches[0]['id'] == mid,
+            'Thiếu quan hệ giải và trận đã chọn.')
+    sources = rows(root / 'snapshots' / 'live' / 'sources.jsonl')
+    manifest = root / 'bronze' / 'manifests' / 'tournament' / (mid+'.json')
+    require(len(sources) == 1 and sources[0]['match_id'] == mid
+            and sources[0]['shard'] == 'tournament' and sources[0]['tournament_id'] == tid
+            and sources[0]['manifest_sha256'] == digest(manifest), 'Provenance không khớp.')
+    size, events, _, _, _, _ = verify(root, mid, 'tournament')
+    return dict(requests=counts, tournaments=len(listed), linked_matches=len({x['id'] for x in matches}),
+                pairs=1, pair_bytes=size, events=events, manifest_sha256=digest(manifest))
+
+
+def tournament_status(root):
+    """Show only the four known stages and numeric counters, never upstream messages."""
+    path = root/'runs/live/capability.json'
+    if not path.is_file():
+        return {}
+    steps = {row['step']: row for row in read(path)['steps']}
+    return {step: {code: n for code, n in steps[step]['http_status'].items()
+                   if re.fullmatch(r'[1-5][0-9]{2}|no_response', code) and type(n) is int}
+            for step in ('listing', 'detail', 'match', 'telemetry') if step in steps}
+
+
+def tournament_live(tid):
+    """Explicit bounded pilot. Never repeat live calls on run, resume or apply."""
+    require(re.fullmatch('[a-zA-Z0-9_-]+', tid), 'Mã giải không hợp lệ.')
+    key = os.getenv('PUBG_API_KEY','').strip()
+    require(key, 'Thiếu PUBG_API_KEY trong môi trường hoặc .env.')
+    base = head(ROOT)
+    require(not git(ROOT,'status','--porcelain','-uall'), 'Cần working tree sạch để kiểm tra đúng HEAD.')
+    parent = (Path.home()/'wwdm-collection'/'pilot-005').resolve()
+    require(not parent.is_relative_to(ROOT), 'Dữ liệu phải ngoài repo.')
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=HOME) as tmp:
+        source = Path(tmp)/'build'
+        clone(ROOT,source,base)
+        binary = Path(tmp)/'collector'
+        rc, _ = offline(source,['go','build','-o',str(binary),'./cmd/collector'])
+        require(rc == 0, 'Build collector lỗi.')
+        rc, _ = offline(source,['go','test','-count=1','./...'])
+        require(rc == 0, 'Regression offline lỗi, chưa gọi API.')
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        root = Path(tempfile.mkdtemp(prefix=stamp+'-',dir=parent))
+        log('TASK-005 live · 1 giải, 1 trận, tối đa 4 GET ·',root)
+        args = [str(binary),'tournaments','--live','--tournament-id',tid,
+                '--run-id','live','--data-dir',str(root)]
+        # Deliberately exclude client output, proxy config and secrets from the audit.
+        proc = sp.run(args, cwd=tmp, env={'PUBG_API_KEY':key}, timeout=300,
+                      stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        log('HTTP theo bước',tournament_status(root))
+        require(proc.returncode == 0, 'Collector live lỗi. Xem runs/live/capability.json ngoài Git.')
+        evidence = tournament_evidence(root,tid)
+        shutil.copyfile(root/'runs/live/ids.jsonl',root/'snapshot.jsonl')
+        (source/'audit_probe.go').write_text(OFFLINE_PROBE)
+        rc, out = offline(source,['go','run','-buildvcs=false','audit_probe.go',str(root),'1'])
+        require(rc == 0, 'Rerun offline lỗi.')
+        probe = json.loads(out)
+        require(probe['ok'] and probe['gets'] == probe['other_http'] == 0
+                and probe['skipped'] == 1 and evidence == tournament_evidence(root,tid),
+                'Rerun không giữ nguyên cặp Bronze hoặc có request.')
+        evidence.update(sha=base, utc=stamp, rerun=probe)
+        (root/'audit.json').write_text(json.dumps(evidence,indent=2)+'\n')
+        log('LIVE PASS',json.dumps(evidence))
+
 
 def pilot(img,base):
     """Reuse the snapshot and data root across interruptions, never rerun completed stages."""
@@ -683,10 +777,34 @@ def audit_pilot(base, evidence):
         'These are completeness diagnostics, not a new acceptance threshold or proof of rule accuracy.')
 
 
+def workspace_snapshot():
+    """Pin both staged state and the contents of all local changes, including new files."""
+    status = git(ROOT, 'status', '--porcelain=v1', '-z', '-uall', '--no-renames', raw=True)
+    files = {}
+    for entry in status.split(b'\0'):
+        if not entry:
+            continue
+        path = os.fsdecode(entry[3:])
+        f = ROOT / path
+        require(entry[:2] in (b' M', b'??') and f.is_file() and not f.is_symlink()
+                and f.resolve().is_relative_to(ROOT), 'Thay đổi ngoài snapshot '+path)
+        files[path] = [entry[:2].decode(), f.stat().st_mode, digest(f)]
+    return dict(head=head(ROOT), branch=git(ROOT,'branch','--show-current'), files=files)
+
+
+def workspace_ready():
+    if imported_workspace is None:
+        return clean(ROOT)
+    return workspace_snapshot() == imported_workspace
+
+
+imported_workspace = None
+
+
 def preflight():
     for tool in ['git','claude','codex','agy','go','gofmt','unshare']+(['docker'] if TASK=='004' else []):
         require(shutil.which(tool),'Thiếu '+tool+' trong WSL PATH')
-    require(clean(ROOT),'Kiểm tra git status. Để các thay đổi riêng ngoài bản chạy. tools/wwdm.py được phép chưa commit.')
+    require(workspace_ready(),'Kiểm tra git status. Để các thay đổi riêng ngoài bản chạy. tools/wwdm.py được phép chưa commit.')
     for x in ('AGENTS.md','CLAUDE.md','GEMINI.md',f'tasks/TASK-{TASK}.md','go.mod','cmd/collector'):
         require((ROOT/x).exists(),'Thiếu '+x)
     required = PROFILE.requires if PROFILE else ['tests/acceptance/task003_test.go']
@@ -815,7 +933,7 @@ Controller evidence: {proof}""")
             save(k+'-lead',final)
         print(final,flush=True);ensure(q,qsha)
         if final.endswith('APPROVE'):
-            require(can and head(ROOT)==base and clean(ROOT),'Kiểm tra HEAD, repo hoặc evidence.')
+            require(can and head(ROOT)==get('base') and workspace_ready(),'Kiểm tra HEAD, repo hoặc evidence.')
             patch=git(q,'diff','--binary',base,qsha,raw=True)
             git(ROOT,'apply','--check','-',inp=patch)
             patch_path().write_bytes(patch)
@@ -829,8 +947,25 @@ Controller evidence: {proof}""")
 def patch_path():return HOME/f'TASK-{TASK}.patch'
 
 def dispatch(op, report_only=False):
-    global config
+    global config, imported_workspace, QA, PROFILE
+    imported = get('imported-run')
+    imported_workspace = None
     base=get('base');approved=get('approved')
+    if imported:
+        require(TASK == '005' and get('baseline') and get('r4-suite'), 'Checkpoint nhập không hợp lệ.')
+        require(op in ('status','resume','apply'), 'Checkpoint đã nhập. Dùng status, resume hoặc apply.')
+        imported_workspace = imported['workspace']
+        QA = 'tests/acceptance/task005_live_test.go'
+        if op == 'status':
+            log('Baseline nguồn', imported['base'], imported['branch'])
+        else:
+            require(asdict(PROFILE) == imported['destination-profile'], 'Cấu hình repo đích đã đổi.')
+            folder, sha = get('r4-suite')
+            suite = Path(folder)
+            require(suite.resolve().parent == HOME, 'Clone QA ngoài checkpoint.')
+            ensure(suite, sha)
+            original = git(suite, 'show', imported['base'] + ':tools/tasks/005.json')
+            PROFILE = GoProfile(**json.loads(original))
     if PROFILE and op in ('run','resume','apply') and base:
         saved_profile = get('go-profile')
         require(saved_profile == asdict(PROFILE) or (saved_profile is None and TASK in ('002','003')),
@@ -877,7 +1012,7 @@ def dispatch(op, report_only=False):
         require(git(ROOT,'branch','--show-current')==get('branch'),'Quay lại branch đã chạy.')
         if sp.run(['git','apply','--reverse','--check','-'],env=ENV,input=patch,capture_output=True).returncode==0:
             log('Patch đã có trong working tree.');return
-        require(base==head(ROOT) and clean(ROOT),'Cần HEAD ban đầu và working tree sạch.')
+        require(base==head(ROOT) and workspace_ready(),'Cần HEAD ban đầu và working tree sạch.')
         git(ROOT,'apply','--check','-',inp=patch)
         git(ROOT,'apply','-',inp=patch)
         save('applied',True);save('phase','APPLIED')
@@ -929,19 +1064,25 @@ def dispatch(op, report_only=False):
         audit = get('offline-audit')
         if audit:
             evidence = dict(evidence, offline_audit=audit)
-    require(head(ROOT)==base and clean(ROOT),'Repo thay đổi trong quá trình kiểm tra.')
+    require(head(ROOT)==base and workspace_ready(),'Repo thay đổi trong quá trình kiểm tra.')
     save('phase','AGENTS')
-    execute(base,pairs,evidence)
+    execute(imported['base'] if imported else base,pairs,evidence)
     save('phase','APPROVED')
 
 def main():
     global TASK,HOME,QA,db,PROFILE
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('task',choices=task_ids())
-    parser.add_argument('command',choices=['check','run','status','resume','apply','audit'])
+    parser.add_argument('command',choices=['check','run','status','resume','apply','audit','live'])
+    parser.add_argument('--tournament-id',help='005 live: chọn đúng một giải và trận đầu tiên')
     parser.add_argument('--report-only', action='store_true',
                         help='004 resume: chỉ chạy vòng báo cáo từ evidence và audit đã lưu')
     args=parser.parse_args()
+    if args.command == 'live':
+        if args.task != '005' or not args.tournament_id:
+            parser.error('Chỉ hỗ trợ 005 live --tournament-id ID')
+    elif args.tournament_id is not None:
+        parser.error('--tournament-id chỉ dùng với 005 live')
     if args.report_only and (args.task, args.command) != ('004', 'resume'):
         parser.error('--report-only chỉ dùng với 004 resume')
     if args.command == 'audit' and args.task != '004':
@@ -950,7 +1091,7 @@ def main():
     PROFILE=load_profile(TASK)
     QA='reports/pilot.md' if TASK=='004' else f'tests/acceptance/task{TASK}_test.go'
     require(git(ROOT,'rev-parse','--show-toplevel')==str(ROOT),'Chạy từ root repo.')
-    if args.command in ('check', 'run', 'resume') and not args.report_only:
+    if args.command in ('check', 'run', 'resume', 'live') and not args.report_only:
         load_dotenv(ROOT / '.env')
     HOME=Path.home()/'.local/state/wwdm'/hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:12]/TASK
     require(not HOME.is_relative_to(ROOT),'State phải ngoài repo.')
@@ -959,6 +1100,9 @@ def main():
         if args.command!='status':
             try:fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError: raise RuntimeError('Một controller đang chạy trong repo.')
+        if args.command == 'live':
+            tournament_live(args.tournament_id)
+            return
         db=sqlite3.connect(HOME/'state.db',check_same_thread=False)
         db.execute('CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,val TEXT)')
         try:

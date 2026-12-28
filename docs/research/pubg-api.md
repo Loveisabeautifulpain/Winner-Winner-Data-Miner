@@ -43,3 +43,18 @@ sequenceDiagram
 ```
 
 Mỗi hàng ghi mock/live, UTC, phạm vi mẫu, HTTP status, số thử/thành công, trường thiếu, lý do và kết luận observed/unsupported/unknown. Tách listing, detail, quan hệ, ID trận, lấy match, asset, tải telemetry, retention theo tuổi, quyền từng bước, quota, khác biệt schema và độ đủ metadata. 401/429 hoặc một mẫu cũ lỗi chưa chứng minh endpoint bị bỏ. Chỉ probe khi được giao live với hạn mức rõ ràng. Giữ nguồn Steam khi thiếu dữ liệu giải, kể cả Ranked.
+
+### Quan sát ngày 28/12/2026
+
+Probe Python độc lập được chủ dự án cho phép, lúc 07:08–07:09 UTC. Cả bốn GET trả HTTP 200. Không suy ra thời hạn lưu trữ hoặc cam kết hỗ trợ từ một mẫu.
+
+| Bước | Quan sát |
+|---|---|
+| `/tournaments` | 1.237 ID duy nhất, quota còn 9/10 |
+| `/tournaments/{tournament_id}` | cn-lrwa26 có 11 trận duy nhất trong `data.relationships.matches.data`, còn 8/10 |
+| `/shards/tournament/matches/{match_id}` | Trận đầu có 52 participant và một asset theo reference |
+| Asset HTTPS | 34.535 event có _T và _D không rỗng, một Start và một End |
+
+Chỉ gửi khóa ở hai bước đầu. Hai bước sau thành công không cần gửi khóa ở lần này, chưa có số đo quota tương ứng. Kiểm chứng end-to-end bằng [controller](../../README.md#task-005--kiểm-chứng-một-trận-giải) phải đối soát thêm Bronze, provenance và chạy lại. Không dùng kết quả probe độc lập thay cho nghiệm thu Go.
+
+Pilot Go lúc 07:20:42 UTC trên bản thử riêng `97086a8` cũng nhận 200 ở cả bốn bước, mỗi bước một GET. Collector ghi một cặp Bronze gồm 22.035.643 byte và 34.535 sự kiện. Controller đối chiếu checksum, liên kết giải với trận và manifest. Chạy lại trong môi trường tách mạng bỏ qua một cặp với 0 GET. Kết quả chỉ áp dụng cho bản thử và trận đầu của giải trên. Nghiệm thu bản bàn giao cần phân biệt rõ bằng chứng này với regression offline trên SHA khác.
