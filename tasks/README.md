@@ -4,7 +4,7 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 
 **Tiến độ trên main** — Mốc `da31332` hoàn thành TASK-001–008. Bốn dòng 001–004 giữ nguyên lịch sử, kể cả trạng thái PLANNED ghi trước pilot 004. Xem ưu tiên ở bảng dưới và kiểm tra môi trường trước khi giao.
 
-**Có thể giao** — TASK-009, TASK-013.
+**Có thể giao** — TASK-010, TASK-013.
 
 | Task | Priority | Chủ trì | Phụ thuộc | Trạng thái |
 |---|---|---|---|---|
@@ -16,8 +16,8 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 | [006 · Silver và hồ sơ chất lượng](TASK-006.md) | P0 | Claude Code | 003 | ACCEPTED |
 | [007 · Spark batch và Gold](TASK-007.md) | P0 | Claude Code | 006 | ACCEPTED |
 | [008 · Simulator Go](TASK-008.md) | P0 | Claude Code | 003 | ACCEPTED |
-| [009 · Kafka và Structured Streaming](TASK-009.md) | P0 | Claude Code | 006,008 | READY |
-| [010 · Serving PostgreSQL và đối soát](TASK-010.md) | P0 | Claude Code | 007,009 | PLANNED |
+| [009 · Kafka và Structured Streaming](TASK-009.md) | P0 | Claude Code | 006,008 | ACCEPTED |
+| [010 · Serving PostgreSQL và đối soát](TASK-010.md) | P0 | Claude Code | 007,009 | READY |
 | [011 · Tổng quan và lịch sử](TASK-011.md) | P0 | Claude Code | 010 | PLANNED |
 | [012 · Giải đấu và trận mô phỏng](TASK-012.md) | P0 | Claude Code | 010 | PLANNED |
 | [013 · Detector chiến thuật và đánh giá](TASK-013.md) | P1 | Claude Code | 007 | READY |

@@ -1,6 +1,6 @@
 # TASK-010 · Serving PostgreSQL và đối soát
 
-P0 · Data Engineering & Analytics · PLANNED · [PRD](../docs/product/requirements.md) DATA03
+P0 · Data Engineering & Analytics · READY · [PRD](../docs/product/requirements.md) DATA03
 
 Phụ thuộc kỹ thuật gồm 007,009. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 

@@ -1,6 +1,6 @@
 # TASK-009 · Kafka và Structured Streaming
 
-P0 · Data Engineering & Analytics · READY · [PRD](../docs/product/requirements.md) DATA02
+P0 · Data Engineering & Analytics · ACCEPTED · [PRD](../docs/product/requirements.md) DATA02
 
 Phụ thuộc kỹ thuật gồm 006,008. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 
