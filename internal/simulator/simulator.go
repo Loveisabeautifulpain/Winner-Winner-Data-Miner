@@ -31,6 +31,11 @@ type Options struct {
 	Speed  float64       // finite and positive, e.g. 1, 5, 10 or 30
 	Clock  limiter.Clock // nil means the system clock
 	Random io.Reader     // source of the simulation ID; nil means crypto/rand
+
+	// QueueSize limits the events that wait for an acknowledgement. The source is
+	// not read further while the queue is full. 0 sends without a queue. With a
+	// queue the sink is called from another goroutine, still one call at a time.
+	QueueSize int
 }
 
 // Report is the outcome of a session. InputCount is ExpectedCount plus
@@ -67,6 +72,8 @@ type Report struct {
 	EndedAt        time.Time `json:"ended_at"`
 	ElapsedSeconds float64   `json:"elapsed_seconds"`
 	EventsPerSec   *float64  `json:"events_per_second"` // SentCount / ElapsedSeconds, null if no time passed
+
+	MaxQueued int `json:"max_queued,omitempty"` // most events in the queue at once
 }
 
 // ValidateSpeed reports whether speed is a usable playback speed.
@@ -84,26 +91,16 @@ func ValidateSpeed(speed float64) error {
 // Bad arguments return a zero Report. When the sink fails or ctx ends, the
 // Report has StatusFailed, nothing more is sent and err holds the cause.
 func Run(ctx context.Context, in Input, sink Sink, opts Options) (Report, error) {
-	if len(in.manifest.Matches) != 1 {
-		return Report{}, errors.New("input was not created by LoadBronze")
-	}
-	if sink == nil {
-		return Report{}, errors.New("sink is nil")
-	}
 	if err := ValidateSpeed(opts.Speed); err != nil {
 		return Report{}, err
 	}
-	events, rejects := in.timeline.Events, in.timeline.Rejects
-	if n := len(events); n > 0 {
+	if events := in.timeline.Events; len(events) > 0 {
 		// The last event is due last, so the others fit if it does.
-		if _, ok := offset(events[0], events[n-1], opts.Speed); !ok {
+		if _, ok := offset(events[0], events[len(events)-1], opts.Speed); !ok {
 			return Report{}, errors.New("the timeline is too long for this speed")
 		}
 	}
-	clock, random := opts.Clock, opts.Random
-	if clock == nil {
-		clock = limiter.System{}
-	}
+	random := opts.Random
 	if random == nil {
 		random = rand.Reader
 	}
@@ -111,15 +108,48 @@ func Run(ctx context.Context, in Input, sink Sink, opts Options) (Report, error)
 	if err != nil {
 		return Report{}, fmt.Errorf("create simulation ID: %w", err)
 	}
+	return publish(ctx, in, sink, opts, simulationID)
+}
+
+// PublishNew sends a new pair on path A: every event at once, in the order of
+// Run, followed by the same control records. Records and Report have no
+// simulation ID, simulation time or speed. opts.Speed and opts.Random are not
+// used. Errors are those of Run.
+func PublishNew(ctx context.Context, in Input, sink Sink, opts Options) (Report, error) {
+	opts.Speed = 0
+	return publish(ctx, in, sink, opts, "")
+}
+
+// publish sends a session of path B, or of path A if simulationID is empty.
+func publish(ctx context.Context, in Input, sink Sink, opts Options, simulationID string) (Report, error) {
+	if len(in.manifest.Matches) != 1 {
+		return Report{}, errors.New("input was not created by LoadBronze")
+	}
+	if sink == nil {
+		return Report{}, errors.New("sink is nil")
+	}
+	if opts.QueueSize < 0 {
+		return Report{}, errors.New("queue size must not be negative")
+	}
+	events, rejects := in.timeline.Events, in.timeline.Rejects
+	clock := opts.Clock
+	if clock == nil {
+		clock = limiter.System{}
+	}
 
 	match := in.manifest.Matches[0]
 	s := session{
-		sink: sink, clock: clock, match: match,
+		sink: sink, clock: clock, match: match, queueSize: opts.QueueSize,
 		start:   clock.Now(), // keeps the monotonic reading
 		headers: Headers{SnapshotID: in.manifest.SnapshotID, Revision: match.Revision()},
 		ids:     sha256.New(),
 	}
-	s.key, err = jsonArray(simulationID, match.Shard, match.MatchID)
+	var keyID any // null on path A
+	if simulationID != "" {
+		keyID = simulationID
+	}
+	var err error
+	s.key, err = jsonArray(keyID, match.Shard, match.MatchID)
 	if err != nil {
 		return Report{}, err
 	}
@@ -161,15 +191,20 @@ type session struct {
 	headers Headers
 	ids     hash.Hash // of acknowledged event IDs
 	report  Report
+
+	queueSize int
 }
 
 func (s *session) play(ctx context.Context, events []Event) error {
-	for _, event := range events {
-		if err := s.sendEvent(ctx, events[0], event); err != nil {
-			index := event.Index
-			s.report.FailedEventIndex = &index
-			return fmt.Errorf("event %d: %w", index, err)
-		}
+	send := s.sendEvents
+	if s.queueSize > 0 {
+		send = s.sendQueued
+	}
+	if err := send(ctx, events); err != nil {
+		// Acknowledgements come in order, so this is the first without one.
+		index := events[s.report.SentCount].Index
+		s.report.FailedEventIndex = &index
+		return fmt.Errorf("event %d: %w", index, err)
 	}
 	for _, kind := range []string{ControlMatchEnd, ControlStreamComplete} {
 		err := s.sink.Publish(ctx, Record{Key: s.key, Headers: s.headers, Control: &Control{
@@ -187,30 +222,101 @@ func (s *session) play(ctx context.Context, events []Event) error {
 	return nil
 }
 
-// sendEvent waits until the event is due and publishes it.
-func (s *session) sendEvent(ctx context.Context, first, event Event) error {
-	delay, _ := offset(first, event, s.report.PlaybackSpeed) // checked by Run
-	due := s.start.Add(delay)
-	if err := s.clock.Sleep(ctx, due.Sub(s.clock.Now())); err != nil {
-		return err
+// sendEvents publishes one event after the other.
+func (s *session) sendEvents(ctx context.Context, events []Event) error {
+	for _, event := range events {
+		record, err := s.next(ctx, events[0], event)
+		if err != nil {
+			return err
+		}
+		if err := s.sink.Publish(ctx, record); err != nil {
+			return err
+		}
+		s.acknowledge(record)
 	}
-	id, err := jsonArray(s.match.Shard, s.match.MatchID, event.Index)
+	return nil
+}
+
+// sendQueued reads events into a queue of limited size while another goroutine
+// publishes them in order. It returns after that goroutine has ended.
+func (s *session) sendQueued(ctx context.Context, events []Event) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	slots := make(chan struct{}, s.queueSize) // one for each event without an acknowledgement
+	queue := make(chan Record, s.queueSize)   // never blocks, a slot is taken first
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		for record := range queue {
+			if err != nil {
+				continue // drop what follows a failure
+			}
+			if err = s.sink.Publish(ctx, record); err != nil {
+				cancel()
+				continue
+			}
+			s.acknowledge(record)
+			<-slots
+		}
+		done <- err
+	}()
+	maxQueued := 0
+	read := func() error {
+		for _, event := range events {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			maxQueued = max(maxQueued, len(slots))
+			record, err := s.next(ctx, events[0], event)
+			if err != nil {
+				return err
+			}
+			queue <- record
+		}
+		return nil
+	}
+	readErr := read()
+	close(queue)
+	err := <-done
+	s.report.MaxQueued = maxQueued
 	if err != nil {
 		return err
 	}
-	err = s.sink.Publish(ctx, Record{Key: s.key, Headers: s.headers, Envelope: &Envelope{
+	return readErr
+}
+
+// next waits until the event is due and returns its record.
+func (s *session) next(ctx context.Context, first, event Event) (Record, error) {
+	envelope := &Envelope{
 		SchemaVersion: SchemaVersion, SourceType: s.match.SourceType,
 		Shard: s.match.Shard, MatchID: s.match.MatchID, TournamentID: s.match.TournamentID,
-		EventIndex: event.Index, EventID: id, EventType: event.Type, Payload: event.Payload, EventTime: event.Time,
-		SimulationID: s.report.SimulationID, SimulationTime: stamp(due), PlaybackSpeed: s.report.PlaybackSpeed,
-		IngestionTime: stamp(s.clock.Now()),
-	}})
-	if err != nil {
-		return err
+		EventIndex: event.Index, EventType: event.Type, Payload: event.Payload, EventTime: event.Time,
+		SimulationID: s.report.SimulationID, PlaybackSpeed: s.report.PlaybackSpeed,
 	}
+	var wait time.Duration // none on path A
+	if s.report.SimulationID != "" {
+		delay, _ := offset(first, event, s.report.PlaybackSpeed) // checked by Run
+		due := s.start.Add(delay)
+		envelope.SimulationTime = stamp(due)
+		wait = due.Sub(s.clock.Now())
+	}
+	if err := s.clock.Sleep(ctx, wait); err != nil {
+		return Record{}, err
+	}
+	var err error
+	envelope.EventID, err = jsonArray(s.match.Shard, s.match.MatchID, event.Index)
+	if err != nil {
+		return Record{}, err
+	}
+	envelope.IngestionTime = stamp(s.clock.Now())
+	return Record{Key: s.key, Headers: s.headers, Envelope: envelope}, nil
+}
+
+func (s *session) acknowledge(record Record) {
 	s.report.SentCount++
-	io.WriteString(s.ids, id+"\n") // a hash never fails
-	return nil
+	io.WriteString(s.ids, record.Envelope.EventID+"\n") // a hash never fails
 }
 
 func (s *session) digest() string { return hex.EncodeToString(s.ids.Sum(nil)) }

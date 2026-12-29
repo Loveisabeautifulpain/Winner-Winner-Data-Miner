@@ -1,0 +1,63 @@
+# One Kafka broker in KRaft mode for local use, separate from the test runtime.
+#   docker compose -f infra/compose/kafka.yaml up -d --wait kafka
+#   docker compose -f infra/compose/kafka.yaml run --rm topics
+# The volume keeps the log over restarts. Only the loopback interface is exposed.
+name: wwdm-kafka
+x-image: &image apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed
+
+services:
+  kafka:
+    image: *image
+    hostname: kafka
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1
+    ports:
+      - "127.0.0.1:9092:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: HOST://0.0.0.0:9092,INTERNAL://kafka:19092,CONTROLLER://kafka:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://127.0.0.1:9092,INTERNAL://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # A topic created by accident would have another number of partitions.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # Proposed defaults. A consumer that falls behind the retention must be
+      # rebuilt from the snapshot into a new generation.
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_RETENTION_BYTES: 1073741824
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --list"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  # Creates the topics once. Never change the partitions while a session runs.
+  topics:
+    image: *image
+    profiles: [setup]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        for topic in wwdm.events.incremental.v1 wwdm.events.simulation.v1; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create \
+            --if-not-exists --topic "$$topic" --partitions 3 --replication-factor 1
+        done
+
+volumes:
+  kafka-data:

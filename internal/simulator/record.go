@@ -11,8 +11,8 @@ import (
 // SchemaVersion of envelopes, control records, manifests and reports.
 const SchemaVersion = 1
 
-// Envelope is the value of an event record of path B in
-// docs/architecture/streaming.md.
+// Envelope is the value of an event record in docs/architecture/streaming.md.
+// Path A has no SimulationID, SimulationTime and PlaybackSpeed.
 type Envelope struct {
 	SchemaVersion  int             `json:"schema_version"`
 	SourceType     string          `json:"source_type"`
@@ -59,16 +59,47 @@ type Headers struct {
 
 // Record is what a sink receives. Exactly one of Envelope and Control is set.
 type Record struct {
-	Key      string // JSON [simulation_id,shard,match_id]
+	Key      string // JSON [simulation_id or null,shard,match_id]
 	Headers  Headers
 	Envelope *Envelope
 	Control  *Control
 }
 
-// Value is the JSON of the envelope or control record.
-func (r Record) Value() ([]byte, error) {
+// simulationID is empty on path A.
+func (r Record) simulationID() string {
 	if r.Control != nil {
+		return r.Control.SimulationID
+	}
+	return r.Envelope.SimulationID
+}
+
+// Topic is where the record belongs. A replay never enters the topic of path A.
+func (r Record) Topic() string {
+	if r.simulationID() == "" {
+		return TopicIncremental
+	}
+	return TopicSimulation
+}
+
+// Value is the JSON of the envelope or control record. On path A the fields
+// about the simulation are null.
+func (r Record) Value() ([]byte, error) {
+	live := r.simulationID() == ""
+	switch {
+	case r.Control != nil && live:
+		return compact(struct {
+			*Control
+			SimulationID *string `json:"simulation_id"`
+		}{Control: r.Control})
+	case r.Control != nil:
 		return compact(r.Control)
+	case live:
+		return compact(struct {
+			*Envelope
+			SimulationID   *string  `json:"simulation_id"`
+			SimulationTime *string  `json:"simulation_time"`
+			PlaybackSpeed  *float64 `json:"playback_speed"`
+		}{Envelope: r.Envelope})
 	}
 	return compact(r.Envelope)
 }
