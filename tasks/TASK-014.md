@@ -23,3 +23,12 @@ Snapshot và kịch bản lỗi → báo cáo parity và phép đo. Claude Code 
 - Antigravity kiểm độc lập mọi AC theo [protocol](../docs/testing/test-strategy.md). Lặp độc lập một cấu hình và kiểm checksum, mẫu số, trạng thái sau phục hồi. Giữ patch QA riêng.
 - Với dữ liệu thật chỉ dùng snapshot được phép để đối soát cùng chỉ số, ghi N và sai lệch. Thiếu quyền hoặc nguồn ghi NOT RUN và lý do. Không tự gọi live.
 - Hoàn tất khi đủ bằng chứng AC bắt buộc, regression và QA trên cùng head, Codex tổng hợp theo [review](../docs/workflow/review.md), chủ dự án nghiệm thu. [Handoff](../docs/workflow/handoff.md) ghi SHA, lệnh, phiên bản, fixture, exit code, kết quả đã lọc và finding còn mở.
+
+## Điều kiện thực thi
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Runtime | Workflow |
+| Phạm vi | benchmarks, reports |
+| Đầu vào | tests/acceptance/test_task011.py, tests/acceptance/test_task012.py, tests/acceptance/test_task013.py |
+| Chế độ | offline |

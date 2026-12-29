@@ -1,6 +1,6 @@
 # TASK-007 · Spark batch và Gold
 
-P0 · Data Engineering & Analytics · READY · [PRD](../docs/product/requirements.md) FR06
+P0 · Data Engineering & Analytics · ACCEPTED · [PRD](../docs/product/requirements.md) FR06
 
 Phụ thuộc kỹ thuật gồm 006. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 

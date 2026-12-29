@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """python3 tools/wwdm.py TASK {check,run,status,resume,apply,audit,live}
-tasks/TASK-NNN.md: offline Go, Python, PySpark. Commands: board, sync, doctor [TASK]. 004: Docker pilot (default steam). run/resume use live
+tasks/TASK-NNN.md: offline Go, Python, PySpark, Workflow. Commands: board, sync, doctor [TASK]. 004: Docker pilot (default steam). run/resume use live
 PUBG API for 004 only. 005 live --tournament-id ID is a separate opt-in probe. Set PUBG_API_KEY in .env or the shell. check never calls PUBG.
 apply and sync --write change your checkout. No stage/commit/branch change in your repo.
 State is per repository and task. Legacy scripts and states are untouched.
@@ -145,6 +145,45 @@ class PythonProfile:
                 + '\nGive QA the callable contract. End READY. Prior findings follow.\n')
 
 
+# Each profile declares the smallest runtime, unit suites and writable roots.
+# Only these fixed profiles may cross the original single-package boundary.
+BACKLOG = {
+    '009': ('streaming', ['pipelines/stream'], ['internal/simulator', 'infra/compose']),
+    '010': ('serving', ['services/serving'], ['db', 'infra/compose']),
+    '011': ('serving', ['apps/dashboard'], []),
+    '012': ('serving', ['apps/dashboard'], []),
+    '013': ('spark', ['pipelines/episodes', 'pipelines/spark'], ['services/serving', 'apps/dashboard']),
+    '014': ('integration', ['benchmarks'], ['reports']),
+    '015': ('integration', ['infra/compose'], ['docs', 'locks']),
+}
+
+
+@dataclass(frozen=True)
+class WorkflowProfile(PythonProfile):
+    service: str
+    suites: list
+    roots: list
+
+    def allows(self, path):
+        if not re.fullmatch(r'(?:[a-zA-Z0-9_-]+/)+[a-zA-Z0-9_-][.a-zA-Z0-9_-]*', path) or '..' in path:
+            return False
+        for root in self.roots:
+            if not path.startswith(root + '/'):
+                continue
+            suffixes = {'internal/simulator': ('.go',), 'infra/compose': ('.yaml','.yml','.py','.sql','.md'),
+                        'db': ('.sql','.py'), 'docs': ('.md','.json'), 'reports': ('.md',),
+                        'locks': ('.lock','.txt','.json')}
+            return path.endswith(suffixes.get(root, ('.py',)))
+        return False
+
+    def prompt(self, task):
+        return (f'Claude Code. Implement TASK-{task}. Only edit {", ".join(self.roots)}. '
+                f'Include discoverable test_*.py unittest cases in {self.suites[0]}. '
+                'Use absolute imports. Preserve existing tests and APIs. No network installs. '
+                'Use Go standard library and include Go tests for Go changes. '
+                'Describe the callable contract. End READY. Prior findings follow.\n')
+
+
 def python_profile():
     return isinstance(PROFILE, PythonProfile)
 
@@ -165,13 +204,17 @@ def python_evidence(msg):
     for line in msg.splitlines():
         text = line.strip()
         if text.startswith(('test_', 'Ran ', 'OK', 'FAIL', 'ERROR', 'STORAGE ',
-                            'ACCEPTANCE_STORAGE ', 'PARQUET_OK ', 'OFFLINE_OK ')):
+                            'ACCEPTANCE_STORAGE ', 'PARQUET_OK ', 'OFFLINE_OK ',
+                            'KAFKA_SPARK_OK','POSTGRES_OK','EVIDENCE ')):
             lines.append(text)
     return '\n'.join(lines)
 
 
 def python_checks(d,k):
-    commands=[python_test('pipelines/'+PROFILE.package), qa_command()]
+    if isinstance(PROFILE, WorkflowProfile):
+        commands = [python_test(folder) for folder in PROFILE.suites] + [qa_command()]
+    else:
+        commands = [python_test('pipelines/'+PROFILE.package), qa_command()]
     if PROFILE.spark:
         commands.insert(0,python_test('pipelines/normalize'))
     output=''
@@ -236,7 +279,7 @@ def load_profile(task):
                 and key not in data and value, 'Thuộc tính không hợp lệ hoặc trùng: '+key)
         data[key] = value
     runtime = data.get('Runtime')
-    require(data.get('Chế độ')=='offline' and runtime in ('Go','Python','PySpark'),
+    require(data.get('Chế độ')=='offline' and runtime in ('Go','Python','PySpark', 'Workflow'),
             'Cần runtime hợp lệ và chế độ offline.')
 
     def paths(key):
@@ -249,6 +292,23 @@ def load_profile(task):
     dirs, extra, required = paths('Phạm vi'), paths('File bổ sung'), paths('Đầu vào')
     scope = 'Offline synthetic fixtures only. Real checks without authorized evidence: NOT RUN.'
     focus = f'Read tasks/TASK-{task}.md and verify all AC independently using linked fixtures.'
+    if runtime == 'Workflow':
+        require(task in BACKLOG and not extra,'Workflow chưa đăng ký.')
+        service, suites, others = BACKLOG[task]
+        require(dirs == suites + others, 'Sai phạm vi workflow '+task)
+        if task == '013':
+            dirs = suites + [x for x in others if (ROOT/x).is_dir()]
+            if len(dirs) > len(suites):
+                service = 'integration'
+        if service in ('streaming','integration'):
+            scope += (' Real Kafka KRaft on WWDM_KAFKA, restart using WWDM_KAFKA_PID, '
+                      'WWDM_KAFKA_CONFIG and KAFKA_HOME. kafka-python, Spark Kafka jars and '
+                      'Go CLI available offline. Use subprocess for Go integration in Python QA.')
+        if service in ('serving','integration'):
+            scope += ' Disposable PostgreSQL at WWDM_PG_DSN, psycopg, Streamlit and Plotly installed.'
+        return WorkflowProfile(suites[0].split('/')[-1],required,focus,scope,
+                               service != 'serving',service,suites,dirs)
+    require(task not in BACKLOG,'Cần Workflow cho '+task)
     if runtime == 'Go':
         require(dirs and all(d.startswith(('cmd/','internal/')) for d in dirs), 'Sai phạm vi Go.')
         require(set(extra) <= {'Dockerfile','.dockerignore','services/collector.md',
@@ -297,9 +357,38 @@ def compose_command(source):
     return ['docker','compose','--env-file',os.devnull,'-f',str(ROOT/'compose.yaml')], env
 
 
+def runtime_service():
+    if isinstance(PROFILE, WorkflowProfile):
+        return PROFILE.service
+    return 'spark' if PROFILE.spark else 'normalize'
+
+
+def workflow_mounts(source):
+    if not isinstance(PROFILE, WorkflowProfile):
+        return []
+    mounts = []
+    paths = ['infra/compose']
+    if PROFILE.service in ('serving','integration'):
+        paths += ['services/serving','apps/dashboard','db']
+    if PROFILE.service in ('streaming','integration'):
+        paths += ['go.mod','cmd','internal']
+    if PROFILE.service == 'integration':
+        paths += ['benchmarks','reports','docs','locks']
+    for relative in paths:
+        path = source/relative
+        if not path.exists():
+            continue
+        require(path.resolve()==path, 'Sai thư mục mount '+relative)
+        mounts.extend(['--volume', f'{path}:/work/{relative}:ro'])
+    return mounts
+
+
 def container_python(source,args):
     cmd,env = compose_command(source)
-    service = 'spark' if PROFILE.spark else 'normalize'
+    service = runtime_service()
+    mounts = workflow_mounts(source)
+    if service in ('streaming','serving','integration'):
+        args = ['-B','/opt/offline.py',*args]
     name = f'wwdm-{TASK}-{time.time_ns()}'
     timeout = config.test_timeout_sec
     if PROFILE.spark and '-m' in args and 'unittest' in args:
@@ -307,7 +396,7 @@ def container_python(source,args):
         log(name, 'Spark unittest · timeout', timeout, 's')
     try:
         result = sp.run([*cmd,'run','--rm','--no-deps','-T','--name',name,
-                         service,'python',*args], cwd=ROOT,env=env,stdin=sp.DEVNULL,
+                         *mounts,service,'python',*args], cwd=ROOT,env=env,stdin=sp.DEVNULL,
                         stdout=sp.PIPE,stderr=sp.STDOUT,timeout=timeout)
     except (sp.TimeoutExpired, KeyboardInterrupt):
         sp.run(['docker','rm','-f',name],env=env,timeout=20,capture_output=True)
@@ -317,7 +406,7 @@ def container_python(source,args):
 
 def prepare_python():
     cmd,env = compose_command(ROOT)
-    service = 'spark' if PROFILE.spark else 'normalize'
+    service = runtime_service()
     call('docker','compose','version',env=env)
     call(*cmd,'build',service,env=env)
     smoke = """import os,sys,socket
@@ -328,12 +417,22 @@ assert os.statvfs('/work/pipelines').f_flag & os.ST_RDONLY
 assert os.statvfs('/work/tests/acceptance').f_flag & os.ST_RDONLY
 print('OFFLINE_OK',sys.version.split()[0],flush=True)
 """
+    if service in ('serving','integration'):
+        smoke += "import streamlit, plotly, psycopg\n"
+    if service in ('streaming','integration'):
+        smoke += """from kafka import KafkaProducer
+import subprocess
+subprocess.run(['go','version'],check=True)
+producer = KafkaProducer(bootstrap_servers=os.environ['WWDM_KAFKA'],max_block_ms=15000)
+producer.send('offline-probe',b'fixture').get(timeout=15)
+producer.close()
+"""
     rc,out = container_python(ROOT,['-B','-c',smoke+(SPARK_SMOKE if PROFILE.spark else '')])
     report('runtime-smoke',out)
     require(rc==0 and 'OFFLINE_OK' in out and (not PROFILE.spark or 'PARQUET_OK' in out),
             'Lỗi runtime Compose. '+out[-650:])
     for line in out.splitlines():
-        if 'OFFLINE_OK' in line or 'PARQUET_OK' in line:
+        if any(key in line for key in ('OFFLINE_OK','PARQUET_OK','KAFKA_SPARK_OK','POSTGRES_OK')):
             print(line)
 
 
@@ -452,7 +551,18 @@ def fresh(src,sha,k):
 def ensure(d,sha):
     require(head(d)==sha and clean(d),'Checkpoint thay đổi: '+str(d))
 def testing(d,k):
-    if python_profile():return python_checks(d,k)
+    if python_profile():
+        if isinstance(PROFILE, WorkflowProfile) and PROFILE.service in ('streaming','integration'):
+            evidence = []
+            for cmd in (['go','test','-race','-count=1','./...'], ['go','vet','./...']):
+                rc,detail = offline(d,cmd)
+                evidence.append(' '.join(cmd)+f' exit={rc}\n'+detail)
+                report(k+'-go','\n'.join(evidence))
+                if rc:
+                    return False,trim(evidence[-1])
+            ok,proof = python_checks(d,k)
+            return ok,trim('\n'.join(evidence),3000)+'\n'+proof
+        return python_checks(d,k)
     log(k,'Go tests + race + vet · loopback')
     commands=[['go','test','-count=1','./...'],['go','test','-race','-count=1','./...'],['go','vet','./...']]
     if TASK!='004' and (d/QA).exists():
@@ -984,6 +1094,17 @@ try:
         s.createDataFrame([(1,),(2,)],['x']).write.parquet(d+'/out')
         s.read.parquet(d+'/out').createOrReplaceTempView('sample')
         assert s.sql('select sum(x) from sample').first()[0]==3
+        if 'WWDM_KAFKA' in os.environ:
+            probe = (s.readStream.format('kafka').option('kafka.bootstrap.servers', os.environ['WWDM_KAFKA'])
+                     .option('subscribe','offline-probe').option('startingOffsets','earliest').load())
+            query = (probe.select('value').writeStream.format('memory').queryName('probe')
+                     .option('checkpointLocation',d+'/checkpoint').trigger(availableNow=True).start())
+            try:
+                assert query.awaitTermination(90)
+                assert bytes(s.table('probe').first()[0]) == b'fixture'
+            finally:
+                query.stop()
+            print('KAFKA_SPARK_OK', flush=True)
         print('PARQUET_OK',sys.version,s.version,s.sparkContext._jvm.java.lang.System.getProperty('java.version'),
               s.sparkContext._jvm.scala.util.Properties.versionNumberString())
 finally:
@@ -1025,7 +1146,7 @@ def qa_code(d,new,k,old,feedback):
             text=agent(k+'-design','agy',q,f"""Independent QA. Read GEMINI.md and docs/testing/test-strategy.md.
 Before inspecting implementation derive expected values from AC and fixtures. No writes or tests.
 Return exactly one fenced python code block with the complete {QA} using unittest, absolute imports from repo root.
-Preserve prior QA coverage in the existing file and extend for required fixes. Controller runs unittest discover. Use temp directories, synthetic data only, no skips. Test {focus}.
+Preserve prior QA coverage in the existing file and extend for required fixes. Controller runs unittest discover. Print concise synthetic metrics prefixed EVIDENCE for the lead. Use temp directories, synthetic data only, no skips. Test {focus}.
 Prior feedback follows.\n"""+feedback)
             blocks=re.findall(r'```(?:python|py)[ \t]*\n(.*?)\n```',text,re.S)
             require(len(blocks)==1 and 'def test_' in blocks[0],'Thiếu QA Python hợp lệ.')
@@ -1370,8 +1491,11 @@ def checkpoint_phase(task):
 
 def merged_tasks():
     result = {}
-    for line in git(ROOT,'log','main','--topo-order','--merges','--format=%h %s').splitlines():
-        match = re.search(r'feat/TASK-(\d{3})(?:-|\b)',line,re.I)
+    for line in git(ROOT,'log','main','--topo-order','--format=%h %s').splitlines():
+        subject = line.partition(' ')[2]
+        match = re.match(r'(?:Merge .*?\b)?feat/TASK-(\d{3})\b',subject,re.I)
+        if not match:
+            match = re.match(r'feat\(TASK-(\d{3})\)!?:\s+',subject,re.I)
         if match:
             result.setdefault(match[1],line.split()[0])
     return result
@@ -1395,7 +1519,7 @@ def show_board(sync=False, write=False, accept=()):
     for n in accept:
         require(set(rows[n][1])<=done,'Thiếu phụ thuộc của '+n)
     changes = {}
-    print('Task  Board       Checkpoint  Merge main  Đề xuất')
+    print('Task  Board       Checkpoint  Trên main   Đề xuất')
     for n,(line,deps,old) in rows.items():
         new = old
         if n in accept:
@@ -1414,8 +1538,12 @@ def show_board(sync=False, write=False, accept=()):
                 board = board.replace(line,line.rsplit('|',2)[0]+'| '+new+' |')
                 note = '→ '+new
             if n in merges and n not in done:
-                note = 'Đã merge, chờ xác nhận'
+                note = 'Có trên main, chờ xác nhận'
         print(f'{n}   {old:11} {checkpoint_phase(n):11} {merges.get(n,"-"):11} {note}')
+    if '**Có thể giao**' in board:
+        ready = [f'TASK-{n}' for n,(_,_,status) in board_rows(board).items() if status=='READY']
+        board = re.sub(r'(?m)^\*\*Có thể giao\*\* .*$', '**Có thể giao** — ' +
+                       (', '.join(ready) if ready else 'Chưa có task READY') + '.', board)
     if board != path.read_text():
         changes[path] = board
     if sync and write:

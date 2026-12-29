@@ -110,6 +110,89 @@ class ControllerTests(unittest.TestCase):
                 self.assertIn('AGENTS.md',prompt)
                 self.assertNotIn('PUBG_API_KEY',spawn.call_args.kwargs['env'])
 
+    def test_conventional_main_history(self):
+        history = ('a Merge pull request #8 from org/feat/TASK-006-silver\n'
+                   'b feat(TASK-007): batch\nc feat(task-008): replay (#9)\n'
+                   'd Revert "feat(TASK-009): rejected"\ne docs: feat/TASK-010-test')
+        with patch.object(app,'git',return_value=history) as git:
+            self.assertEqual(app.merged_tasks(),{'006':'a','007':'b','008':'c'})
+            self.assertNotIn('--merges',git.call_args.args)
+
+    def test_backlog_profiles(self):
+        paths = {'009':'internal/simulator/publisher.go','010':'db/views.sql',
+                 '011':'apps/dashboard/history.py','012':'apps/dashboard/session.py',
+                 '013':'pipelines/episodes/rule.py','014':'reports/parity.md',
+                 '015':'locks/release.lock'}
+        self.assertTrue(set(paths) <= set(app.task_ids()))
+        for task,path in paths.items():
+            profile = app.load_profile(task)
+            self.assertTrue(profile.allows(path))
+            self.assertTrue(profile.allows(profile.suites[0]+'/test_unit.py'))
+            for invalid in ('../'+path, 'tools/wwdm.py','compose.yaml','tests/acceptance/test.py',
+                            profile.suites[0]+'/../outside.py',profile.suites[0]+'2/unit.py'):
+                self.assertFalse(profile.allows(invalid), invalid)
+        self.assertTrue(app.load_profile('009').allows('infra/compose/broker.yaml'))
+        self.assertFalse(app.load_profile('009').allows('pipelines/spark/logic.py'))
+
+    def test_detector_optional_roots(self):
+        with patch.object(app,'ROOT',self.root):
+            self.assertFalse(app.load_profile('013').allows('apps/dashboard/chart.py'))
+            (self.root/'apps/dashboard').mkdir(parents=True)
+            detector = app.load_profile('013')
+            self.assertTrue(detector.allows('apps/dashboard/chart.py'))
+            self.assertFalse(detector.allows('services/serving/timeline.py'))
+
+    def test_workflow_service_and_mounts(self):
+        for folder in ('pipelines','tests/acceptance','internal','cmd','db'):
+            (self.root/folder).mkdir(parents=True)
+        with patch.multiple(app,TASK='009',PROFILE=app.load_profile('009')), patch.object(app.sp,'run') as run:
+            run.return_value.stdout = b'OK'
+            app.container_python(self.root,['-B','-c','pass'])
+            argv = run.call_args.args[0]
+            self.assertIn('streaming',argv)
+            self.assertIn('/opt/offline.py',argv)
+            self.assertIn(f'{self.root}/internal:/work/internal:ro',argv)
+            self.assertFalse(any('/work/db' in x for x in argv))
+            (self.root/'internal').rename(self.root/'original')
+            (self.root/'internal').symlink_to(self.root/'original')
+            with self.assertRaises(RuntimeError):
+                app.workflow_mounts(self.root)
+
+    def test_streaming_requires_go_and_independent_python(self):
+        with patch.multiple(app,TASK='009',PROFILE=app.load_profile('009'),
+                            QA='tests/acceptance/test_task009.py'):
+            with patch.object(app,'offline',return_value=(1,'go failed')) as run:
+                self.assertFalse(app.testing(self.root,'trial')[0])
+                run.assert_called_once()
+            result = (0,'test_one ... ok\nEVIDENCE lag=0\nRan 1 test in 1s\nOK\n')
+            with patch.object(app,'offline',side_effect=[(0,''),(0,''),result,result,result]) as run:
+                ok,proof = app.testing(self.root,'trial')
+                self.assertTrue(ok)
+                self.assertIn('test_task009.py',run.call_args.args[1])
+                self.assertIn('EVIDENCE lag=0',proof)
+                self.assertIn('-race',run.call_args_list[0].args[1])
+            with patch.object(app,'offline',side_effect=[(0,''),(0,''),result,result,(0,'Ran 0 tests in 0s\nOK')]):
+                self.assertFalse(app.testing(self.root,'trial')[0])
+
+    def test_sync_ready_summary_and_checkpoint(self):
+        board = self.root/'README.md'
+        board.write_text('**Có thể giao** — TASK-008.\n'
+                         '| [001 · a](TASK-001.md) | P0 | Lead | Giao baseline | ACCEPTED |\n'
+                         '| [008 · b](TASK-008.md) | P0 | Lead | 001 | READY |\n'
+                         '| [009 · c](TASK-009.md) | P0 | Lead | 008 | PLANNED |\n')
+        for task,status in [('008','READY'),('009','PLANNED')]:
+            (self.root/f'TASK-{task}.md').write_text(f'P0 · DE · {status} · spec\n')
+        with patch.object(app,'PROFILE_DIR',self.root), patch.object(app,'merged_tasks',return_value={'008':'c'}), \
+                patch.object(app,'checkpoint_phase',return_value='AGENTS') as phase:
+            with self.assertRaises(RuntimeError):
+                app.show_board(True,True,['008'])
+            phase.return_value='APPLIED'
+            app.show_board(True,True,['008'])
+            saved=board.read_text()
+            self.assertIn('**Có thể giao** — TASK-009.',saved)
+            app.show_board(True,True)
+            self.assertEqual(saved,board.read_text())
+
     def test_merge_history(self):
         with patch.object(app, 'git', return_value='abc feat/task-004\ndef feat/TASK-006-silver\nxyz docs/TASK-007'):
             self.assertEqual(app.merged_tasks(),{'004':'abc','006':'def'})

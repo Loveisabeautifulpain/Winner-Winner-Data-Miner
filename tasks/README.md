@@ -2,7 +2,9 @@
 
 READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa là còn phụ thuộc. Khi triển khai dùng IN_PROGRESS → REVIEW + QA → CHANGES hoặc ACCEPTED. BLOCKED ghi rõ phần thiếu. Chủ dự án quyết định merge.
 
-**Phạm vi hiện hành** — Chủ dự án xác nhận TASK-001–006 đã hoàn thành. Giữ nguyên bốn dòng lịch sử bên dưới, kể cả trạng thái PLANNED ghi trước pilot ở 004. Backlog triển khai bắt đầu từ TASK-007. TASK-007 và TASK-008 đã đủ phụ thuộc kỹ thuật để giao. Cần kiểm tra môi trường trước khi chạy tự động.
+**Tiến độ trên main** — Mốc `da31332` hoàn thành TASK-001–008. Bốn dòng 001–004 giữ nguyên lịch sử, kể cả trạng thái PLANNED ghi trước pilot 004. Xem ưu tiên ở bảng dưới và kiểm tra môi trường trước khi giao.
+
+**Có thể giao** — TASK-009, TASK-013.
 
 | Task | Priority | Chủ trì | Phụ thuộc | Trạng thái |
 |---|---|---|---|---|
@@ -12,13 +14,13 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 | [004 · Pilot thật](TASK-004.md) | P0 | Claude + Gemini | 003, key và lệnh chạy live | PLANNED |
 | [005 · Khám phá và thu thập giải](TASK-005.md) | P0 | Claude Code | 003 | ACCEPTED |
 | [006 · Silver và hồ sơ chất lượng](TASK-006.md) | P0 | Claude Code | 003 | ACCEPTED |
-| [007 · Spark batch và Gold](TASK-007.md) | P0 | Claude Code | 006 | READY |
-| [008 · Simulator Go](TASK-008.md) | P0 | Claude Code | 003 | READY |
-| [009 · Kafka và Structured Streaming](TASK-009.md) | P0 | Claude Code | 006,008 | PLANNED |
+| [007 · Spark batch và Gold](TASK-007.md) | P0 | Claude Code | 006 | ACCEPTED |
+| [008 · Simulator Go](TASK-008.md) | P0 | Claude Code | 003 | ACCEPTED |
+| [009 · Kafka và Structured Streaming](TASK-009.md) | P0 | Claude Code | 006,008 | READY |
 | [010 · Serving PostgreSQL và đối soát](TASK-010.md) | P0 | Claude Code | 007,009 | PLANNED |
 | [011 · Tổng quan và lịch sử](TASK-011.md) | P0 | Claude Code | 010 | PLANNED |
 | [012 · Giải đấu và trận mô phỏng](TASK-012.md) | P0 | Claude Code | 010 | PLANNED |
-| [013 · Detector chiến thuật và đánh giá](TASK-013.md) | P1 | Claude Code | 007 | PLANNED |
+| [013 · Detector chiến thuật và đánh giá](TASK-013.md) | P1 | Claude Code | 007 | READY |
 | [014 · Tích hợp, chất lượng và benchmark](TASK-014.md) | P1 | Claude Code | 011,012,013 | PLANNED |
 | [015 · Tái lập và chuẩn bị phát hành](TASK-015.md) | P1 | Claude Code | 014 | PLANNED |
 
@@ -33,7 +35,7 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 
 ## Điều kiện vận hành
 
-`tools/wwdm.py` hỗ trợ 002–008. [TASK-005](TASK-005.md) dùng 003 và fixture F005. APPROVE của vòng offline chỉ áp dụng cho patch offline. AC4 dùng [lệnh live riêng](../README.md#task-005--kiểm-chứng-một-trận-giải) với quyền của chủ dự án, một giải, một trận và tối đa 4 GET. TASK-006 dùng Python và fixture F006. TASK-007 dùng PySpark, TASK-008 dùng Go. TASK-009–015 chưa đăng ký. Xem [hướng dẫn mở rộng](../README.md#thêm-task-offline) trước khi giao tự động. Xem [báo cáo 004](../reports/pilot.md) để biết phạm vi số đo tại thời điểm pilot.
+`tools/wwdm.py` hỗ trợ 002–015. [TASK-005](TASK-005.md) dùng 003 và fixture F005. APPROVE của vòng offline chỉ áp dụng cho patch offline. AC4 dùng [lệnh live riêng](../README.md#task-005--kiểm-chứng-một-trận-giải) với quyền của chủ dự án, một giải, một trận và tối đa 4 GET. TASK-006 dùng Python và fixture F006. TASK-007 dùng PySpark, TASK-008 dùng Go. TASK-009–015 dùng cấu hình Workflow. Xem [các môi trường kiểm thử](../README.md#workflow-009015). Xem [hướng dẫn mở rộng](../README.md#thêm-task-offline) trước khi giao tự động. Xem [báo cáo 004](../reports/pilot.md) để biết phạm vi số đo tại thời điểm pilot.
 
 ```mermaid
 flowchart LR
@@ -79,3 +81,12 @@ PR #2 (`8c7f1fc`) và #3 (`d3ebdc0`) đã đưa client PUBG, `discover --live` v
 ## TASK-003 · Đã nghiệm thu và merge
 
 PR #4 (`71ace20`) đã đưa bản triển khai `f87351f` vào `main`. Collector hỗ trợ worker, giới hạn tải, retry, ghi file nguyên tử và phục hồi từ manifest. Khi chạy lại snapshot, collector bỏ qua các cặp còn hợp lệ. [Bộ kiểm thử nghiệm thu](../tests/acceptance/task003_test.go).
+
+
+## TASK-007 · Spark batch và Gold
+
+Có trên main tại `d04e352`. Controller APPROVE offline vòng 5. Đạt 54 ca hồi quy Normalize, 35 unit Spark và 12 ca [nghiệm thu](../tests/acceptance/test_task007.py). Phạm vi gồm Bronze → Silver → Gold, đối soát chỉ số và kiểm tra ghi Parquet. Dữ liệu thật chưa chạy.
+
+## TASK-008 · Simulator Go
+
+Có trên main tại `da31332`. Controller APPROVE offline vòng 2. [Kiểm thử nghiệm thu](../tests/acceptance/task008_test.go) bao gồm timeline, tốc độ phát, tính tái lập và lỗi sink. Broker thuộc TASK-009.

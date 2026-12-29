@@ -23,3 +23,12 @@ overview và history → Streamlit và Plotly. Claude Code chịu trách nhiệm
 - Antigravity kiểm độc lập mọi AC theo [protocol](../docs/testing/test-strategy.md). Đối chiếu từng hình với SQL độc lập, tắt quyền đọc raw và lưu ảnh fixture. Giữ patch QA riêng.
 - Với dữ liệu thật chỉ dùng snapshot được phép để đối soát cùng chỉ số, ghi N và sai lệch. Thiếu quyền hoặc nguồn ghi NOT RUN và lý do. Không tự gọi live.
 - Hoàn tất khi đủ bằng chứng AC bắt buộc, regression và QA trên cùng head, Codex tổng hợp theo [review](../docs/workflow/review.md), chủ dự án nghiệm thu. [Handoff](../docs/workflow/handoff.md) ghi SHA, lệnh, phiên bản, fixture, exit code, kết quả đã lọc và finding còn mở.
+
+## Điều kiện thực thi
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Runtime | Workflow |
+| Phạm vi | apps/dashboard |
+| Đầu vào | tests/acceptance/test_task010.py |
+| Chế độ | offline |

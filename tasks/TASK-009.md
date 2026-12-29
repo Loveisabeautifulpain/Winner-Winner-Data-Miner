@@ -1,6 +1,6 @@
 # TASK-009 · Kafka và Structured Streaming
 
-P0 · Data Engineering & Analytics · PLANNED · [PRD](../docs/product/requirements.md) DATA02
+P0 · Data Engineering & Analytics · READY · [PRD](../docs/product/requirements.md) DATA02
 
 Phụ thuộc kỹ thuật gồm 006,008. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 
@@ -23,3 +23,12 @@ Publisher A và simulator B → Kafka và contribution tăng dần. Claude Code 
 - Antigravity kiểm độc lập mọi AC theo [protocol](../docs/testing/test-strategy.md). Chèn duplicate, đảo thứ tự và restart broker, tính tay tổng theo phiên. Giữ patch QA riêng.
 - Với dữ liệu thật chỉ dùng snapshot được phép để đối soát cùng chỉ số, ghi N và sai lệch. Thiếu quyền hoặc nguồn ghi NOT RUN và lý do. Không tự gọi live.
 - Hoàn tất khi đủ bằng chứng AC bắt buộc, regression và QA trên cùng head, Codex tổng hợp theo [review](../docs/workflow/review.md), chủ dự án nghiệm thu. [Handoff](../docs/workflow/handoff.md) ghi SHA, lệnh, phiên bản, fixture, exit code, kết quả đã lọc và finding còn mở.
+
+## Điều kiện thực thi
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Runtime | Workflow |
+| Phạm vi | pipelines/stream, internal/simulator, infra/compose |
+| Đầu vào | tests/acceptance/task008_test.go, tests/acceptance/test_task006.py |
+| Chế độ | offline |

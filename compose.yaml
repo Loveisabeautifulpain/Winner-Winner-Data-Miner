@@ -47,3 +47,33 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /data:rw,nosuid,nodev,noexec,size=64m,mode=1777
+  streaming:
+    <<: *offline
+    profiles: [integration]
+    build:
+      context: ./docker/runtime
+      target: streaming
+      args:
+        RUNTIME_UID: ${WWDM_UID:-1000}
+    cpus: 2
+    mem_limit: 4g
+  serving:
+    <<: *offline
+    profiles: [integration]
+    build:
+      context: ./docker/runtime
+      target: serving
+      args:
+        RUNTIME_UID: ${WWDM_UID:-1000}
+    cpus: 2
+    mem_limit: 4g
+  integration:
+    <<: *offline
+    profiles: [integration]
+    build:
+      context: ./docker/runtime
+      target: integration
+      args:
+        RUNTIME_UID: ${WWDM_UID:-1000}
+    cpus: 2
+    mem_limit: 4g

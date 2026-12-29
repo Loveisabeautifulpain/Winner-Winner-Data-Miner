@@ -1,6 +1,6 @@
 # TASK-013 · Detector chiến thuật và đánh giá
 
-P1 · Data Engineering & Analytics · PLANNED · [PRD](../docs/product/requirements.md) FR04,FR05,FR07
+P1 · Data Engineering & Analytics · READY · [PRD](../docs/product/requirements.md) FR04,FR05,FR07
 
 Phụ thuộc kỹ thuật gồm 007. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 
@@ -23,3 +23,12 @@ Silver → CLI, episodes, Gold, timeline và đánh giá độc lập. Claude Co
 - Antigravity kiểm độc lập mọi AC theo [protocol](../docs/testing/test-strategy.md). Antigravity cùng người gán nhãn lập reports/semantic-evaluation.md riêng, thử đoạn ngoài episode. ChatGPT phân tích lỗi. Giữ patch QA riêng.
 - Với dữ liệu thật chỉ dùng snapshot được phép để đối soát cùng chỉ số, ghi N và sai lệch. Thiếu quyền hoặc nguồn ghi NOT RUN và lý do. Không tự gọi live.
 - Hoàn tất khi đủ bằng chứng AC bắt buộc, regression và QA trên cùng head, Codex tổng hợp theo [review](../docs/workflow/review.md), chủ dự án nghiệm thu. [Handoff](../docs/workflow/handoff.md) ghi SHA, lệnh, phiên bản, fixture, exit code, kết quả đã lọc và finding còn mở.
+
+## Điều kiện thực thi
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Runtime | Workflow |
+| Phạm vi | pipelines/episodes, pipelines/spark, services/serving, apps/dashboard |
+| Đầu vào | tests/acceptance/test_task007.py |
+| Chế độ | offline |
