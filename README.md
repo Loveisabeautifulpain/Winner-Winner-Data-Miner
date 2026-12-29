@@ -193,7 +193,7 @@ python3 tools/wwdm.py 005 live --tournament-id cn-lrwa26
 
 - `python3 tools/wwdm.py board` hiển thị board, checkpoint tại repo này và commit trên `main` cục bộ. Nhận diện merge có tên branch `feat/TASK-NNN-...` hoặc tiêu đề `feat(TASK-NNN): ...`, kể cả fast-forward và squash. Dấu `-` nghĩa là chưa tìm thấy bằng chứng tương ứng.
 - `python3 tools/wwdm.py sync` xem trước. Thêm `--write` để đồng bộ trạng thái từ board sang task và tính READY/PLANNED theo phụ thuộc. Không chạy khi task đang thực thi.
-- Chủ dự án xác nhận nghiệm thu bằng `sync --accept NNN --write` sau khi đối chiếu SHA. Cần commit đã nhận diện trên main và checkpoint APPROVED hoặc APPLIED. Controller không suy ra nghiệm thu từ tên PR. Giữ nguyên bốn dòng lịch sử 001–004.
+- Từ TASK-005, chủ dự án dùng `sync --accept NNN --write` để nghiệm thu trực tiếp. Lệnh không yêu cầu bằng chứng merge, checkpoint hay trạng thái nghiệm thu của các task phụ thuộc. Controller vẫn dùng phụ thuộc để tính READY/PLANNED cho các task còn lại. Giữ nguyên bốn dòng lịch sử 001–004.
 - `python3 tools/wwdm.py doctor 007` kiểm tra CLI, Go loopback và Spark SQL đọc ghi Parquet trong thư mục tạm. Controller tự build image Compose và kiểm tra bằng Python trong container. Kiểm tra phiên bản CLI không xác minh đăng nhập. Dùng `check` trên branch sạch để kiểm tra cả đầu vào và baseline.
 
 ### Workflow 009–015
@@ -213,7 +213,7 @@ Build lần đầu cần Docker Hub, Maven Central, apt và pip. Controller ch�
 
 Chạy `python3 tools/wwdm.py doctor 009` để thử gửi một bản ghi Kafka và đọc lại bằng Spark. Dùng `doctor 013` để kiểm Spark và Parquet. Sau khi commit cấu hình, chạy `check` trên branch sạch của từng task trước `run`. Không chạy đồng thời hai controller trong cùng thư mục.
 
-Sau khi chủ dự án nghiệm thu và commit đã có trên main, chạy `python3 tools/wwdm.py sync --accept 009` để xem trước. Thêm `--write` để ghi board và các file task. Dùng đúng checkout chứa checkpoint, sau khi cập nhật main cục bộ. Board không tự ghi khi push.
+Chạy `python3 tools/wwdm.py sync --accept 010` để xem trước. Thêm `--write` để ghi trạng thái ACCEPTED lên board và cập nhật các file task. Board không tự ghi khi push.
 
 ### Thêm task offline
 

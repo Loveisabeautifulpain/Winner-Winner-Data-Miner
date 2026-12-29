@@ -174,7 +174,7 @@ class ControllerTests(unittest.TestCase):
             with patch.object(app,'offline',side_effect=[(0,''),(0,''),result,result,(0,'Ran 0 tests in 0s\nOK')]):
                 self.assertFalse(app.testing(self.root,'trial')[0])
 
-    def test_sync_ready_summary_and_checkpoint(self):
+    def test_sync_owner_accept_without_merge_or_checkpoint(self):
         board = self.root/'README.md'
         board.write_text('**Có thể giao** — TASK-008.\n'
                          '| [001 · a](TASK-001.md) | P0 | Lead | Giao baseline | ACCEPTED |\n'
@@ -182,12 +182,13 @@ class ControllerTests(unittest.TestCase):
                          '| [009 · c](TASK-009.md) | P0 | Lead | 008 | PLANNED |\n')
         for task,status in [('008','READY'),('009','PLANNED')]:
             (self.root/f'TASK-{task}.md').write_text(f'P0 · DE · {status} · spec\n')
-        with patch.object(app,'PROFILE_DIR',self.root), patch.object(app,'merged_tasks',return_value={'008':'c'}), \
-                patch.object(app,'checkpoint_phase',return_value='AGENTS') as phase:
-            with self.assertRaises(RuntimeError):
-                app.show_board(True,True,['008'])
-            phase.return_value='APPLIED'
+        with patch.object(app,'PROFILE_DIR',self.root), patch.object(app,'merged_tasks',return_value={}), \
+                patch.object(app,'checkpoint_phase',return_value='-'):
+            for invalid in ('001','999'):
+                with self.assertRaises(RuntimeError):
+                    app.show_board(True,True,[invalid])
             app.show_board(True,True,['008'])
+            self.assertIn('ACCEPTED',(self.root/'TASK-008.md').read_text())
             saved=board.read_text()
             self.assertIn('**Có thể giao** — TASK-009.',saved)
             app.show_board(True,True)
@@ -240,13 +241,17 @@ class ControllerTests(unittest.TestCase):
             app.show_board(True,True)
             app.show_board(True,False,['006'])
             self.assertEqual(original,board.read_bytes())
-            with self.assertRaises(RuntimeError):
-                app.show_board(True,True,['007'])
             app.show_board(True,True,['006'])
             rows = app.board_rows(board.read_text())
             self.assertEqual(rows['006'][2],'ACCEPTED')
             self.assertEqual(rows['007'][2],'READY')
             self.assertIn('READY',(self.root/'TASK-007.md').read_text())
+
+            board.write_bytes(original)
+            app.show_board(True,True,['007'])
+            rows = app.board_rows(board.read_text())
+            self.assertEqual(rows['006'][2],'READY')
+            self.assertEqual(rows['007'][2],'ACCEPTED')
 
     def test_spec_changed_blocks_resume(self):
         state={'base':'abc','task-spec':app.specification('005'),'task-sha256':'changed'}

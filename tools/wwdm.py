@@ -1510,14 +1510,10 @@ def show_board(sync=False, write=False, accept=()):
     path = PROFILE_DIR/'README.md'
     board = path.read_text()
     rows = board_rows(board)
+    for n in accept:
+        require(n in rows and n>'004', 'Không thể nghiệm thu TASK-'+n)
+    done = completed(rows) | set(accept)
     merges = merged_tasks()
-    done = completed(rows)
-    for n in accept:
-        require(n in rows and n>'004' and n in merges, 'Thiếu bằng chứng merge trên main cho '+n)
-        require(checkpoint_phase(n) in ('APPROVED','APPLIED'), 'Thiếu checkpoint duyệt '+n)
-    done.update(accept)
-    for n in accept:
-        require(set(rows[n][1])<=done,'Thiếu phụ thuộc của '+n)
     changes = {}
     print('Task  Board       Checkpoint  Trên main   Đề xuất')
     for n,(line,deps,old) in rows.items():
@@ -1577,7 +1573,8 @@ def project_command():
     parser.add_argument('operation',choices=['board','sync','doctor'])
     parser.add_argument('task',nargs='?',choices=task_ids())
     parser.add_argument('--write',action='store_true')
-    parser.add_argument('--accept',action='append',default=[])
+    parser.add_argument('--accept',action='append',default=[],metavar='NNN',
+                        help='Chủ dự án xác nhận nghiệm thu trực tiếp. Thêm --write để ghi.')
     args=parser.parse_args()
     require(git(ROOT,'rev-parse','--show-toplevel')==str(ROOT),'Chạy từ root repo.')
     if args.operation!='sync' and (args.write or args.accept):

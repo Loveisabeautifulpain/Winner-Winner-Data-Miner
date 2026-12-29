@@ -1,6 +1,6 @@
 # TASK-012 · Giải đấu và trận mô phỏng
 
-P0 · Data Engineering & Analytics · PLANNED · [PRD](../docs/product/requirements.md) DATA05
+P0 · Data Engineering & Analytics · READY · [PRD](../docs/product/requirements.md) DATA05
 
 Phụ thuộc kỹ thuật gồm 010. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 
