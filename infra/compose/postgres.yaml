@@ -1,0 +1,35 @@
+# PostgreSQL for the serving layer, separate from the test runtime.
+#   WWDM_PG_PASSWORD=... docker compose -f infra/compose/postgres.yaml up -d --wait
+# Set the password in the shell, never in Git. Only the loopback interface is exposed.
+#
+# db/serving.sql runs once, when the volume is empty. On an existing volume call
+# services.serving.install. Its roles cannot log in: grant wwdm_simulation, and
+# nothing else, to the login of the writer of path B.
+name: wwdm-postgres
+
+services:
+  postgres:
+    # Same major version as the test runtime. Pin the digest after the first pull.
+    image: postgres:15-bookworm
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../../db/serving.sql:/docker-entrypoint-initdb.d/serving.sql:ro
+    environment:
+      POSTGRES_USER: wwdm
+      POSTGRES_DB: wwdm
+      POSTGRES_PASSWORD: ${WWDM_PG_PASSWORD:?set WWDM_PG_PASSWORD in the shell}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --no-locale
+    healthcheck:
+      # TCP, because the server that runs the init script only has a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "wwdm", "-d", "wwdm"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  postgres-data:
