@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "fixture": "F015, synthetic. Totals added by hand from the oracle of F014.",
+  "steps": {
+    "history": {
+      "active": "S1",
+      "historical": {"matches": 29, "hits": 69, "kills": 3, "damage": "735"},
+      "unified": {"matches": 29, "hits": 69, "kills": 3, "damage": "735"},
+      "recent_matches": 0,
+      "pending_matches": 0
+    },
+    "path_a": {
+      "active": "S1",
+      "historical": {"matches": 29, "hits": 69, "kills": 3, "damage": "735"},
+      "unified": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "recent_matches": 1,
+      "pending_matches": 0
+    },
+    "bad_checksum": {
+      "active": "S1",
+      "historical": {"matches": 29, "hits": 69, "kills": 3, "damage": "735"},
+      "unified": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "recent_matches": 1,
+      "pending_matches": 0,
+      "bad_bronze": "refused",
+      "bad_batch": "refused",
+      "bad_manifest_checksum": "refused",
+      "canonical_unchanged": true
+    },
+    "failed_check": {
+      "active": "S1",
+      "historical": {"matches": 29, "hits": 69, "kills": 3, "damage": "735"},
+      "unified": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "recent_matches": 1,
+      "pending_matches": 0,
+      "publication": "refused"
+    },
+    "cover": {
+      "active": "S2",
+      "historical": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "unified": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "recent_matches": 0,
+      "pending_matches": 0
+    },
+    "path_b": {
+      "active": "S2",
+      "historical": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "unified": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "recent_matches": 0,
+      "pending_matches": 0,
+      "stopped_with_backlog": true,
+      "backlog_after_restart": 0,
+      "sessions": {
+        "f007": {"events": 1, "hits": 1, "kills": 0, "damage": "10"},
+        "f009": {"events": 5, "hits": 2, "kills": 1, "damage": "20"}
+      },
+      "canonical_unchanged": true
+    },
+    "steam_fallback": {
+      "active": "S2",
+      "historical": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "unified": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "recent_matches": 0,
+      "pending_matches": 0,
+      "tournament_replay": "refused",
+      "tournament_reason": "no_verified_link",
+      "tournament_matches": 0,
+      "steam_matches": 28,
+      "session_sources": ["steam"],
+      "sessions_with_tournament": 0,
+      "page_matches": [30, 30],
+      "pages": {"exceptions": 0, "errors": 0}
+    },
+    "rebuild": {
+      "active": "S2",
+      "historical": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "unified": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "recent_matches": 0,
+      "pending_matches": 0,
+      "ledger_equal": true,
+      "batch_equal": true,
+      "publication_reused": true
+    },
+    "rollback": {
+      "active": "S1",
+      "historical": {"matches": 29, "hits": 69, "kills": 3, "damage": "735"},
+      "unified": {"matches": 30, "hits": 70, "kills": 3, "damage": "755"},
+      "recent_matches": 1,
+      "pending_matches": 0
+    }
+  }
+}

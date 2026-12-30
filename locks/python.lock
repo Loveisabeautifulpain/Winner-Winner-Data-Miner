@@ -1,0 +1,9 @@
+# Direct packages of docker/runtime. Transitive ones are not pinned yet, see
+# "not_run" in runtime.json. Check with: python3 -m infra.compose.runtime_lock
+jdk4py==17.0.9.2
+kafka-python==2.2.15
+plotly==6.1.2
+psycopg[binary]==3.2.9
+py4j==0.10.9.9
+pyspark==3.5.8
+streamlit==1.45.1

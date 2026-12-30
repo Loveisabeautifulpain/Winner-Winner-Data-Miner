@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "sample": true,
+  "release": {
+    "commit_sha": {"status": "NOT RUN", "reason": "set to the accepted commit by the owner"},
+    "planned_tag": "v0.1.0"
+  },
+  "data": {
+    "snapshot_id": {"status": "NOT RUN", "reason": "written by the demo"},
+    "reference_manifest_sha256": {"status": "NOT RUN", "reason": "written by the demo"},
+    "batch_id": {"status": "NOT RUN", "reason": "written by the demo"},
+    "batch_manifest_sha256": {"status": "NOT RUN", "reason": "written by the demo"},
+    "bronze": {"status": "NOT RUN", "reason": "files, bytes and sha256 from the demo"},
+    "batch": {"status": "NOT RUN", "reason": "files, bytes and sha256 from the demo"}
+  },
+  "schemas": {
+    "bronze": 1,
+    "silver": {"schema": 1, "transform": "normalize_v1"},
+    "gold": "spark_batch_v1",
+    "stream": {"schema": 1, "metric": "stream_v1"},
+    "serving": 1,
+    "postgresql_migration": {
+      "path": "db/serving.sql",
+      "sha256": {"status": "NOT RUN", "reason": "written by the demo"}
+    }
+  },
+  "configuration": [
+    {"name": "WWDM_PG_DSN", "required": true, "secret": true, "purpose": "PostgreSQL of the serving layer"},
+    {"name": "WWDM_PG_PASSWORD", "required": true, "secret": true, "purpose": "infra/compose/postgres.yaml, set in the shell"},
+    {"name": "WWDM_KAFKA", "required": true, "secret": false, "purpose": "host:port of the broker"},
+    {"name": "WWDM_UID", "required": false, "secret": false, "purpose": "user of the offline containers, default 1000"},
+    {"name": "WWDM_GID", "required": false, "secret": false, "purpose": "group of the offline containers, default 1000"},
+    {"name": "PUBG_API_KEY", "required": false, "secret": true, "purpose": "live collection only, never needed offline"}
+  ],
+  "runtime": {
+    "images": {
+      "python": "python:3.10.19-slim-bookworm@sha256:23f63358922e79a794f71be8f3723c84e5ccca9638af3f74456dc73d6184499e",
+      "kafka": "apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed",
+      "go": "golang:1.22-bookworm@sha256:3d699e4d15d0f8f13c9195c0632a16702b8cbdece2955af1c23b37ae5d55a253"
+    },
+    "versions": {"status": "NOT RUN", "reason": "written by the smoke test of the demo"},
+    "python_lock_sha256": {"status": "NOT RUN", "reason": "written by the demo"},
+    "runtime_lock_sha256": {"status": "NOT RUN", "reason": "written by the demo"},
+    "transitive_packages": {"status": "NOT RUN", "reason": "only direct packages are pinned"}
+  },
+  "compatibility": {
+    "spark_kafka": {"status": "NOT RUN", "reason": "written by the demo"},
+    "spark_restart": {"status": "NOT RUN", "reason": "written by the demo"},
+    "postgresql": {"status": "NOT RUN", "reason": "written by the demo"},
+    "compose_services": {"status": "NOT RUN", "reason": "postgres:15-bookworm has no digest yet"}
+  },
+  "benchmark": {
+    "command": "python -m unittest discover -s benchmarks -p test_*.py -v",
+    "report": "reports/benchmark.md",
+    "results": {"status": "NOT RUN", "reason": "the report has no accepted measurements yet"}
+  },
+  "expected_totals": {
+    "path": "docs/release/expected.json",
+    "sha256": {"status": "NOT RUN", "reason": "written by the demo"}
+  },
+  "limits": [
+    "synthetic fixture F015 only, no real snapshot",
+    "one node, no HA, see docs/release/runbook.md"
+  ],
+  "rollback": {
+    "previous_snapshot_id": {"status": "NOT RUN", "reason": "written by the demo, or none for a first release"},
+    "previous_batch_id": {"status": "NOT RUN", "reason": "written by the demo, or none for a first release"},
+    "procedure": "docs/release/runbook.md"
+  },
+  "evidence": {
+    "AC1": {"status": "NOT RUN", "reason": "recorded by the controller and QA"},
+    "AC2": {"status": "NOT RUN", "reason": "recorded by the controller and QA"},
+    "AC3": {"status": "NOT RUN", "reason": "recorded by the controller and QA"},
+    "AC4": {"status": "NOT RUN", "reason": "recorded by the controller and QA"},
+    "regression": {"status": "NOT RUN", "reason": "recorded by the controller and QA"},
+    "qa": {"status": "NOT RUN", "reason": "recorded by the controller and QA"}
+  }
+}
