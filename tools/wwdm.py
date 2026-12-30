@@ -150,7 +150,7 @@ class PythonProfile:
 BACKLOG = {
     '009': ('streaming', ['pipelines/stream'], ['internal/simulator', 'infra/compose']),
     '010': ('serving', ['services/serving'], ['db', 'infra/compose']),
-    '011': ('serving', ['apps/dashboard'], []),
+    '011': ('serving', ['apps/dashboard', 'services/serving'], ['db/serving.sql']),
     '012': ('serving', ['apps/dashboard'], []),
     '013': ('spark', ['pipelines/episodes', 'pipelines/spark'], ['services/serving', 'apps/dashboard']),
     '014': ('integration', ['benchmarks'], ['reports']),
@@ -168,6 +168,10 @@ class WorkflowProfile(PythonProfile):
         if not re.fullmatch(r'(?:[a-zA-Z0-9_-]+/)+[a-zA-Z0-9_-][.a-zA-Z0-9_-]*', path) or '..' in path:
             return False
         for root in self.roots:
+            if root == 'db/serving.sql':
+                if path == root:
+                    return True
+                continue
             if not path.startswith(root + '/'):
                 continue
             suffixes = {'internal/simulator': ('.go',), 'infra/compose': ('.yaml','.yml','.py','.sql','.md'),
@@ -383,10 +387,31 @@ def workflow_mounts(source):
     return mounts
 
 
+def verify_fixture_images(directory):
+    folder = directory/'task011_fixture_figures'
+    manifest = folder/'manifest.json'
+    require(manifest.resolve()==manifest and manifest.is_file(), 'Thiếu manifest ảnh TASK-011.')
+    entries = json.loads(manifest.read_text(encoding='utf-8'))
+    require(isinstance(entries,dict) and entries and
+            set(entries)=={p.stem for p in folder.glob('*.svg')}, 'Danh sách ảnh TASK-011 sai.')
+    for key,meta in entries.items():
+        image = folder/(key+'.svg')
+        require(image.resolve()==image and image.is_file() and image.stat().st_size>0
+                and isinstance(meta,dict) and meta.get('svg_sha256')==
+                hashlib.sha256(image.read_bytes()).hexdigest()[:16], 'Ảnh TASK-011 sai checksum.')
+    return len(entries)
+
+
 def container_python(source,args):
     cmd,env = compose_command(source)
     service = runtime_service()
     mounts = workflow_mounts(source)
+    artifacts = None
+    if TASK=='011' and args==qa_command()[1:]:
+        artifacts = Path(tempfile.mkdtemp(prefix='qa-figures-',dir=HOME))
+        mounts.extend(['--volume',f'{artifacts}:/qa-artifacts:rw',
+                       '--env','WWDM_QA_ARTIFACT_DIR=/qa-artifacts'])
+        log('Ảnh QA',artifacts)
     if service in ('streaming','serving','integration'):
         args = ['-B','/opt/offline.py',*args]
     name = f'wwdm-{TASK}-{time.time_ns()}'
@@ -401,7 +426,14 @@ def container_python(source,args):
     except (sp.TimeoutExpired, KeyboardInterrupt):
         sp.run(['docker','rm','-f',name],env=env,timeout=20,capture_output=True)
         raise
-    return result.returncode,result.stdout.decode(errors='replace')
+    output = result.stdout.decode(errors='replace')
+    if artifacts and result.returncode==0:
+        try:
+            count = verify_fixture_images(artifacts)
+        except (OSError, RuntimeError, ValueError):
+            return 1, output+'\nERROR TASK-011 thiếu hoặc sai ảnh fixture hay manifest.\n'
+        output += f'\nEVIDENCE persisted_svg={count} directory={artifacts.name}\n'
+    return result.returncode,output
 
 
 def prepare_python():

@@ -204,7 +204,8 @@ Mỗi task khai báo phạm vi trong bảng thực thi. Controller đối chiế
 |---|---|---|
 | 009 | streaming | Go race, vet, Normalize, `pipelines/stream`, Kafka KRaft và Spark |
 | 010 | serving | `services/serving` và PostgreSQL |
-| 011, 012 | serving | `apps/dashboard`, PostgreSQL, Streamlit và Plotly |
+| 011 | serving | `apps/dashboard` và `services/serving`, chỉ mở thêm `db/serving.sql` cho thống kê theo run. QA lưu ảnh và manifest trong thư mục `qa-figures-*` riêng ở state mỗi lần chạy acceptance |
+| 012 | serving | `apps/dashboard`, PostgreSQL, Streamlit và Plotly |
 | 013 | spark | Normalize, `pipelines/episodes`, `pipelines/spark`. Chỉ mở phạm vi serving hoặc dashboard đã tồn tại, khi đó dùng integration |
 | 014 | integration | `benchmarks`, hồi quy và đối soát end-to-end |
 | 015 | integration | Smoke test trong `infra/compose`, runbook trong `docs`, dependency locks trong `locks` |
@@ -230,7 +231,7 @@ Tạo `tasks/TASK-NNN.md` và dòng tương ứng trong [board](tasks/README.md)
 | Chế độ | offline |
 ```
 
-Go nhận danh sách thư mục dưới `cmd/` hoặc `internal/` và dòng tùy chọn `File bổ sung` theo danh sách cho phép trong controller. Python và PySpark nhận một package dưới `pipelines/`. Dòng `Đầu vào` tùy chọn chứa đường dẫn file từ root, phân cách bằng dấu phẩy. Workflow dùng danh sách thư mục cố định trong `BACKLOG` của controller. Bảng chỉ nhận offline. Replay 003, pilot 004 và lệnh live 005 vẫn có cổng riêng trong controller.
+Go nhận danh sách thư mục dưới `cmd/` hoặc `internal/` và dòng tùy chọn `File bổ sung` theo danh sách cho phép trong controller. Python và PySpark nhận một package dưới `pipelines/`. Dòng `Đầu vào` tùy chọn chứa đường dẫn file từ root, phân cách bằng dấu phẩy. Workflow dùng danh sách thư mục và file cố định trong `BACKLOG` của controller. Bảng chỉ nhận offline. Replay 003, pilot 004 và lệnh live 005 vẫn có cổng riêng trong controller.
 
 Commit đặc tả trước khi chạy. Checkpoint mới lưu nội dung Markdown chuẩn hóa xuống dòng và SHA-256. Nếu đặc tả thay đổi, controller dừng trước khi tiếp tục hoặc apply. Có thể đọc lịch sử cũ qua `status`. Không tự động ghi Git vào repo chính.
 
