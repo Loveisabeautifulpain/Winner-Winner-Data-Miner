@@ -1,6 +1,6 @@
 # TASK-011 · Tổng quan và lịch sử
 
-P0 · Data Engineering & Analytics · READY · [PRD](../docs/product/requirements.md) DATA04
+P0 · Data Engineering & Analytics · ACCEPTED · [PRD](../docs/product/requirements.md) DATA04
 
 Phụ thuộc kỹ thuật gồm 010. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 
