@@ -26,7 +26,10 @@ BASELINE_MIN_MATCHES = 5
 HIT, KILL = "hit", "kill"
 _BATCH_COMBAT = {"team_damage": HIT, "team_kills": KILL}
 _STREAM_COMBAT = {"hits": HIT, "kills": KILL}
+COMPLETED = "complete"
+OUTCOMES = (COMPLETED, "skipped", "failed", "pending")
 _REVISION = re.compile(r"[0-9a-f]{64}\.[0-9a-f]{64}")
+_COMPONENT = re.compile(r"[A-Za-z0-9_-]+")  # of a Bronze path
 _EXACT = Context(prec=400)
 _ZERO = Decimal(0)
 
@@ -152,6 +155,21 @@ class GoldSnapshot:
     failed: tuple = ()
     definition: str = DEFINITION
     batch_id: str = None
+
+
+@dataclass(frozen=True)
+class RunResult:
+    """Final result of one pair in runs/{run_id}/results.jsonl."""
+
+    shard: str
+    match_id: str
+    outcome: str  # one of OUTCOMES
+
+
+@dataclass(frozen=True)
+class CollectorRun:
+    run_id: str
+    results: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -377,6 +395,21 @@ def check_session(session, simulation):
         raise InvalidInput("combat events differ from contributions")
     if combat and not session.roster_valid:
         raise InvalidInput("team contributions without a valid roster")
+
+
+def check_run(run):
+    """The run with one result for each pair. Raises InvalidInput if two differ."""
+    found = {}
+    for name in (run.run_id, *(name for item in run.results
+                               for name in (item.shard, item.match_id))):
+        if not isinstance(name, str) or not _COMPONENT.fullmatch(name):
+            raise InvalidInput("invalid run, shard or match ID")
+    for item in run.results:
+        if item.outcome not in OUTCOMES:
+            raise InvalidInput("unknown outcome")
+        if found.setdefault((item.shard, item.match_id), item) != item:
+            raise InvalidInput("a run has two final results for one match")
+    return CollectorRun(run.run_id, tuple(found.values()))
 
 
 def _check_origin(record):

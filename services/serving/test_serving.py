@@ -32,6 +32,7 @@ from services.serving import (
     DEFINITION,
     SIMULATION_ROLE,
     VIEWS,
+    CollectorRun,
     CombatFact,
     Conflict,
     Contribution,
@@ -42,6 +43,7 @@ from services.serving import (
     Participant,
     PhaseSpan,
     Quality,
+    RunResult,
     ServingError,
     StaleWriter,
     StreamEvent,
@@ -55,7 +57,9 @@ from services.serving import (
     fetch,
     install,
     load_batch,
+    load_run,
     publish_recent,
+    publish_runs,
     publish_snapshot,
     read_ledger,
     reading,
@@ -718,6 +722,92 @@ class DatabaseTest(unittest.TestCase):
                            row["damage"]) for row in fetch(self.conn, "tournament")],
                          [("m3", "1", 2, 30), ("m3", "2", 1, 0)])
 
+    # TASK-011, CR-011-02
+
+    def link(self, *runs, snapshot_id="S1"):
+        return publish_runs(self.conn, runs, snapshot_id=snapshot_id,
+                            metric_version="spark_batch_v1")
+
+    def runs(self, **filters):
+        """{run_id: complete matches} after a filter."""
+        found = {}
+        for row in fetch(self.conn, "overview_runs", **filters):
+            count = row["complete_count"]
+            found[row["run_id"]] = (None if count is None
+                                    else found.get(row["run_id"], 0) + count)
+        return found
+
+    def test_runs_count_complete_matches_once(self):
+        self.publish(gold("m1", 10), gold("m2", 20, map="Other"),
+                     gold("m3", 5, mode="solo"))
+        self.assertEqual(self.runs(), {None: None})
+        self.assertEqual({row["reason"] for row in fetch(self.conn, "overview_runs")},
+                         {"run_results_missing"})
+        overview = fetch(self.conn, "overview")
+        first = CollectorRun("r1", (
+            RunResult("steam", "m1", "complete"), RunResult("steam", "m2", "complete"),
+            RunResult("steam", "m2", "complete"), RunResult("steam", "m3", "failed"),
+            RunResult("steam", "gone", "complete")))
+        second = CollectorRun("r2", (  # m1 was repaired, m2 was good, m3 is new
+            RunResult("steam", "m1", "complete"), RunResult("steam", "m2", "skipped"),
+            RunResult("steam", "m3", "complete")))
+        third = CollectorRun("r3", (RunResult("steam", "m1", "pending"),))
+        self.assertEqual(self.link(first, second, third, CollectorRun("r4")), 4)
+        self.assertEqual(self.link(first, second), 0)
+        self.assertEqual(self.runs(), {"r1": 2, "r2": 2, "r3": 0, "r4": 0})
+        self.assertEqual(self.runs(map="Example"), {"r1": 1, "r2": 2, "r3": 0, "r4": 0})
+        self.assertEqual(self.runs(map="Other"), {"r1": 1, "r2": 0, "r3": 0, "r4": 0})
+        self.assertEqual(
+            {(row["run_id"], row["uncovered_complete_count"], row["reason"])
+             for row in fetch(self.conn, "overview_runs")},
+            {("r1", 1, None), ("r2", 0, None), ("r3", 0, None), ("r4", 0, None)})
+        self.assertEqual(fetch(self.conn, "overview"), overview)
+
+        self.publish(gold("m1", 10))  # its runs are not known yet
+        self.assertEqual(self.runs(), {None: None})
+        self.link(second, snapshot_id="S2")
+        self.assertEqual(self.runs(), {"r2": 1})
+
+    def test_runs_that_do_not_fit_are_refused(self):
+        self.publish(gold("m1", 10))
+        good = RunResult("steam", "m1", "complete")
+        self.link(CollectorRun("r1", (good,)))
+        with self.assertRaises(Conflict):
+            self.link(CollectorRun("r2", (good,)), CollectorRun("r1"))
+        with self.assertRaises(InvalidInput):
+            self.link(CollectorRun("r2", (good,)), snapshot_id="other")
+        for name, results in {
+                "two results": (good, RunResult("steam", "m1", "failed")),
+                "outcome": (RunResult("steam", "m1", "done"),),
+                "path": (RunResult("steam", "../m1", "complete"),)}.items():
+            with self.subTest(name), self.assertRaises(InvalidInput):
+                self.link(CollectorRun("r2", results))
+        self.assertEqual(self.runs(), {"r1": 1})
+
+    def test_load_run(self):
+        path = self.root / "runs" / "r1" / "results.jsonl"
+        path.parent.mkdir(parents=True)
+        line = json.dumps({
+            "shard": "steam", "match_id": "m1", "outcome": "complete", "stage": "",
+            "reason": "", "attempts": 1, "duration_ms": 5, "downloaded_bytes": 9})
+        path.write_text(line + "\n")
+        self.assertEqual(load_run(path), CollectorRun(
+            "r1", (RunResult("steam", "m1", "complete"),)))
+        path.write_text("")
+        self.assertEqual(load_run(path), CollectorRun("r1"))
+        for text in (line + "\n" + line[:20], "[]\n", "{}\n"):
+            path.write_text(text)
+            with self.subTest(text), self.assertRaises(InvalidInput):
+                load_run(path)
+        with self.assertRaises(InvalidInput):
+            load_run(path.with_name("missing"))
+
+    def test_overview_knows_how_many_sizes_are_missing(self):
+        self.publish(gold("m1", 10, source_bytes=100), gold("m2", 20))
+        row, = fetch(self.conn, "overview")
+        self.assertEqual((row["match_count"], row["source_bytes"],
+                          row["source_bytes_count"]), (2, 100, 1))
+
     def test_every_view_is_readable_by_the_reader_role(self):
         self.conn.execute("SET ROLE wwdm_reader")
         for view in VIEWS:
@@ -726,6 +816,8 @@ class DatabaseTest(unittest.TestCase):
                                  1 if view == "current_snapshot" else 0)
         with self.assertRaises(errors.InsufficientPrivilege):
             self.conn.execute("SELECT * FROM serving.contributions")
+        with self.assertRaises(errors.InsufficientPrivilege):
+            self.conn.execute("SELECT * FROM collection.run_results")
 
     def test_install_twice(self):
         self.publish(gold("m1", 10))

@@ -2,6 +2,8 @@
 --
 -- serving     canonical data: batch snapshots, path A and all views for readers
 -- simulation  path B only. Its writer role has no write privilege on serving.
+-- collection  final results of the collector runs, by snapshot (TASK-011). Readers
+--             only see them as counts in serving.overview_runs.
 --
 -- The roles cannot log in. Grant exactly one of them to the login of a process.
 
@@ -20,6 +22,7 @@ END $$;
 
 CREATE SCHEMA IF NOT EXISTS serving;
 CREATE SCHEMA IF NOT EXISTS simulation;
+CREATE SCHEMA IF NOT EXISTS collection;
 
 CREATE TABLE IF NOT EXISTS serving.layout (version integer PRIMARY KEY);
 INSERT INTO serving.layout SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM serving.layout);
@@ -106,6 +109,23 @@ CREATE TABLE IF NOT EXISTS serving.combat_facts (
     damage numeric,
     PRIMARY KEY (load_id, shard, match_id, event_index),
     FOREIGN KEY (load_id, shard, match_id) REFERENCES serving.coverage);
+
+-- Runs of the collector that belong to a snapshot. A run without results is valid
+-- and has no complete match. A snapshot without runs has no information about them.
+
+CREATE TABLE IF NOT EXISTS collection.runs (
+    load_id bigint NOT NULL REFERENCES serving.snapshots,
+    run_id text NOT NULL, content_sha256 text NOT NULL,
+    loaded_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (load_id, run_id));
+
+CREATE TABLE IF NOT EXISTS collection.run_results (
+    load_id bigint NOT NULL, run_id text NOT NULL,
+    shard text NOT NULL, match_id text NOT NULL,
+    outcome text NOT NULL
+        CHECK (outcome IN ('complete', 'skipped', 'failed', 'pending')),
+    PRIMARY KEY (load_id, run_id, shard, match_id),
+    FOREIGN KEY (load_id, run_id) REFERENCES collection.runs);
 
 -- Path A. A revision has contributions once it was complete.
 
@@ -263,7 +283,8 @@ SELECT a.generation, a.snapshot_id, a.metric_version, c.source_type,
        sum(p.total)::bigint AS participant_count,
        sum(p.missing_key)::bigint AS missing_player_key,
        sum(p.human)::bigint AS human_count, sum(p.bot)::bigint AS bot_count,
-       sum(p.unknown)::bigint AS unknown_kind_count
+       sum(p.unknown)::bigint AS unknown_kind_count,
+       count(c.source_bytes) AS source_bytes_count -- matches with a known size
 FROM serving.current_snapshot a
 JOIN serving.coverage c USING (load_id)
 CROSS JOIN LATERAL (
@@ -299,6 +320,37 @@ SELECT a.generation, a.snapshot_id, c.source_type, c.tournament_id, c.shard,
 FROM serving.current_snapshot a
 JOIN serving.coverage c USING (load_id)
 JOIN serving.quality q USING (load_id, shard, match_id);
+
+-- Complete results by run. Every run has a row for every cohort of the snapshot, so
+-- the sum over any filter is 0 for a run without complete matches there. Without
+-- runs, run_id and the counts are null and reason says why. A match counts once in
+-- each run that completed it: never add these counts to match_count of overview.
+-- uncovered_complete_count belongs to the whole run and repeats in all its rows. It
+-- has the complete matches that the snapshot does not cover, whose map is not known.
+CREATE OR REPLACE VIEW serving.overview_runs AS
+SELECT a.generation, a.snapshot_id, a.metric_version, r.run_id, c.source_type,
+       c.tournament_id, c.shard, c.map, c.mode, c.match_date,
+       CASE WHEN r.run_id IS NOT NULL THEN count(x.match_id) END AS complete_count,
+       r.uncovered_complete_count,
+       CASE WHEN r.run_id IS NULL THEN 'run_results_missing' END AS reason
+FROM serving.current_snapshot a
+JOIN serving.coverage c ON c.load_id = a.load_id
+LEFT JOIN (
+    SELECT u.load_id, u.run_id, count(y.match_id) AS uncovered_complete_count
+    FROM collection.runs u
+    LEFT JOIN (
+        SELECT * FROM collection.run_results t
+        WHERE t.outcome = 'complete' AND NOT EXISTS (
+            SELECT 1 FROM serving.coverage k
+            WHERE k.load_id = t.load_id AND k.shard = t.shard
+                AND k.match_id = t.match_id)) y
+        ON y.load_id = u.load_id AND y.run_id = u.run_id
+    GROUP BY u.load_id, u.run_id) r ON r.load_id = a.load_id
+LEFT JOIN collection.run_results x ON x.load_id = c.load_id AND x.run_id = r.run_id
+    AND x.shard = c.shard AND x.match_id = c.match_id AND x.outcome = 'complete'
+GROUP BY a.generation, a.snapshot_id, a.metric_version, r.run_id,
+         r.uncovered_complete_count, c.source_type, c.tournament_id, c.shard, c.map,
+         c.mode, c.match_date;
 
 CREATE OR REPLACE VIEW serving.overview_failures AS
 SELECT a.generation, a.snapshot_id, f.shard, f.match_id, f.stage, f.reason
@@ -536,6 +588,8 @@ GROUP BY s.simulation_id, s.shard, s.match_id, s.roster_valid, c.window_index,
 
 GRANT USAGE ON SCHEMA serving TO wwdm_canonical, wwdm_simulation, wwdm_reader;
 GRANT USAGE ON SCHEMA simulation TO wwdm_simulation;
+GRANT USAGE ON SCHEMA collection TO wwdm_canonical;
+GRANT SELECT, INSERT ON collection.runs, collection.run_results TO wwdm_canonical;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     serving.snapshots, serving.active_snapshot, serving.coverage,
     serving.contributions, serving.participants, serving.teams, serving.quality,
@@ -550,7 +604,8 @@ GRANT SELECT ON
     serving.current_snapshot, serving.historical, serving.recent, serving.unified,
     serving.unified_totals, serving.pending, serving.overview,
     serving.overview_participants, serving.overview_quality,
-    serving.overview_failures, serving.history_combat, serving.history_weapons,
+    serving.overview_failures, serving.overview_runs,
+    serving.history_combat, serving.history_weapons,
     serving.history_distribution, serving.tournament, serving.session_view,
     serving.session_teams, serving.session_feed, serving.session_windows
     TO wwdm_canonical, wwdm_reader;

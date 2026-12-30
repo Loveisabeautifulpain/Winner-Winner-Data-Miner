@@ -1,4 +1,5 @@
 """Controller tests. No agent, live request or real checkpoint."""
+import hashlib
 import json
 import tempfile
 import unittest
@@ -133,6 +134,41 @@ class ControllerTests(unittest.TestCase):
                 self.assertFalse(profile.allows(invalid), invalid)
         self.assertTrue(app.load_profile('009').allows('infra/compose/broker.yaml'))
         self.assertFalse(app.load_profile('009').allows('pipelines/spark/logic.py'))
+
+    def test_overview_scope(self):
+        profile = app.load_profile('011')
+        self.assertEqual(profile.suites, ['apps/dashboard','services/serving'])
+        for path in ('services/serving/writer.py','db/serving.sql'):
+            self.assertTrue(profile.allows(path))
+            self.assertFalse(app.load_profile('012').allows(path))
+        for path in ('db/other.sql','db/serving.sql/test.py','services/serving2/test.py'):
+            self.assertFalse(profile.allows(path))
+
+    def test_overview_qa_artifacts(self):
+        for folder in ('pipelines','tests/acceptance'):
+            (self.root/folder).mkdir(parents=True)
+        def simulate(argv, **kwargs):
+            self.assertIn('WWDM_QA_ARTIFACT_DIR=/qa-artifacts',argv)
+            mount = next(x for x in argv if x.endswith(':/qa-artifacts:rw'))
+            path = Path(mount.split(':')[0])/'task011_fixture_figures'
+            path.mkdir()
+            svg = b'<svg/>'
+            digest = hashlib.sha256(svg).hexdigest()[:16]
+            (path/'manifest.json').write_text(json.dumps({'hits':{'svg_sha256':digest}}))
+            if mode!='missing':
+                (path/'hits.svg').write_bytes(svg if mode=='valid' else b'changed')
+            return app.sp.CompletedProcess(argv,0,b'OK')
+        with patch.multiple(app,TASK='011',PROFILE=app.load_profile('011'),
+                            QA='tests/acceptance/test_task011.py'):
+            with patch.object(app.sp,'run',side_effect=simulate):
+                for mode in ('valid','missing','changed'):
+                    rc,out = app.container_python(self.root,app.qa_command()[1:])
+                    self.assertEqual(rc,0 if mode=='valid' else 1,out)
+            self.assertEqual(len(list(self.root.glob('qa-figures-*'))),3)
+            with patch.object(app.sp,'run') as run:
+                run.return_value.stdout = b'OK'
+                app.container_python(self.root,app.python_test('apps/dashboard')[1:])
+                self.assertFalse(any('/qa-artifacts' in x for x in run.call_args.args[0]))
 
     def test_detector_optional_roots(self):
         with patch.object(app,'ROOT',self.root):

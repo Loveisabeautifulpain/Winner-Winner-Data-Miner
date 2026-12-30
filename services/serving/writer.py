@@ -16,6 +16,7 @@ from services.serving.contract import (
     InvalidInput,
     ServingError,
     StaleWriter,
+    check_run,
     check_session,
     check_snapshot,
     exact_sum,
@@ -62,6 +63,8 @@ _COLUMNS = {
         "simulation_id", "shard", "match_id", "event_index", "position",
         "event_type", "event_time", "digest", "elapsed_s", "phase", "kind", "team",
         "victim_team", "damage"),
+    "collection.run_results": (
+        "load_id", "run_id", "shard", "match_id", "outcome"),
 }
 
 
@@ -210,6 +213,38 @@ def _keep_failed(cursor, load_id, active, loaded_now):
             (load_id, active, shards, matches))
     cursor.execute("UPDATE serving.snapshots SET match_count = match_count + %s "
                    "WHERE load_id = %s", (len(lost), load_id))
+
+
+def publish_runs(conn, runs, *, snapshot_id, metric_version):
+    """Link CollectorRuns to a snapshot that was published before.
+
+    One transaction. Returns the number of runs that were new. The same run again
+    changes nothing, and with other results it raises Conflict.
+    """
+    runs = [check_run(run) for run in runs]
+    count = 0
+    with _transaction(conn, CANONICAL_ROLE) as cursor:
+        found = cursor.execute(
+            "SELECT load_id FROM serving.snapshots "
+            "WHERE snapshot_id = %s AND metric_version = %s",
+            (snapshot_id, metric_version)).fetchone()
+        if found is None:
+            raise InvalidInput("the snapshot was not published")
+        for run in runs:
+            key, digest = (found[0], run.run_id), fingerprint(run)
+            if cursor.execute(
+                    "INSERT INTO collection.runs (load_id, run_id, content_sha256) "
+                    "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING run_id",
+                    (*key, digest)).fetchone():
+                _copy(cursor, "collection.run_results", (
+                    (*key, item.shard, item.match_id, item.outcome)
+                    for item in run.results))
+                count += 1
+            elif cursor.execute(
+                    "SELECT content_sha256 FROM collection.runs "
+                    "WHERE load_id = %s AND run_id = %s", key).fetchone() != (digest,):
+                raise Conflict("the run was already loaded with other results")
+    return count
 
 
 def publish_recent(conn, sessions, *, after_write=None):

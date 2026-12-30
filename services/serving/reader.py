@@ -27,6 +27,7 @@ VIEWS = {
     "overview_participants": _MATCH + ("player_key",),
     "overview_quality": _MATCH + ("feature", "event_type"),
     "overview_failures": _MATCH,
+    "overview_runs": ("run_id",) + _COHORT,
     "history_combat": _COHORT + ("phase",),
     "history_weapons": _COHORT + ("phase", "weapon_id"),
     "history_distribution": _COHORT + ("metric", "phase", "dimension"),
