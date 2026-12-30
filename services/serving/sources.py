@@ -22,6 +22,7 @@ from pipelines.stream.contract import (
 from services.serving.contract import (
     HIT,
     KILL,
+    CollectorRun,
     CombatFact,
     Contribution,
     FailedMatch,
@@ -30,11 +31,13 @@ from services.serving.contract import (
     InvalidInput,
     Participant,
     Quality,
+    RunResult,
     StreamEvent,
     StreamSession,
     Team,
     Timeline,
     WindowContribution,
+    check_run,
     elapsed,
     phase_spans,
 )
@@ -173,6 +176,22 @@ def _timeline(match, events, kills, participants):
     if any(place is None for place, _ in markers):
         return Timeline(tuple(facts))
     return Timeline(tuple(facts), phase_spans(markers, elapsed(end, start)))
+
+
+def load_run(results_path):
+    """CollectorRun of a finished runs/{run_id}/results.jsonl.
+
+    The run ID is the name of the directory. An empty file is a run without results.
+    """
+    path = Path(results_path)
+    try:
+        rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+        results = tuple(RunResult(row["shard"], row["match_id"], row["outcome"])
+                        for row in rows)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise InvalidInput(
+            "run results are not readable: " + type(error).__name__) from None
+    return check_run(CollectorRun(path.parent.name, results))
 
 
 def read_ledger(path, mode, *, playback_speeds=None):

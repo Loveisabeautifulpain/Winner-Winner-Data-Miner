@@ -21,6 +21,11 @@ publish_snapshot(conn, snapshot, *, expected_generation, after_write=None)
     current(conn)["generation"] from before the snapshot was computed; it is 0 in
     a new database. after_write(step) runs inside the transaction at "loaded" and
     "switched" and may raise.
+load_run(results_path) -> CollectorRun
+    Final results of a finished runs/{run_id}/results.jsonl.
+publish_runs(conn, runs, *, snapshot_id, metric_version)
+    Link CollectorRuns to a snapshot that is already published. Returns the number
+    of new runs.
 publish_recent(conn, sessions, *, after_write=None)
     Write sessions of path A. after_write("written") runs before each commit.
 write_sessions(conn, sessions, *, baseline_min_matches=5, after_write=None)
@@ -75,11 +80,22 @@ Semantics to rely on:
   has no time.
 - Rates with the denominator 0 are null. hits, kills and damage are null without a
   match with a valid roster.
+- overview_runs has a row for every run and cohort of the active snapshot. Sum
+  complete_count over a filter: 0 means that the run is known and completed nothing
+  there. If no run was linked to the snapshot, run_id and complete_count are null and
+  reason is "run_results_missing". Runs belong to one snapshot, so link them again
+  after publishing the next one. The same run again changes nothing, and with other
+  results it raises Conflict. A match that two runs completed counts once in each,
+  and never changes the totals of overview. uncovered_complete_count is a total of
+  the run that repeats in its rows: complete matches that the snapshot does not cover.
+- overview.source_bytes adds the known sizes only. source_bytes_count is the number
+  of matches that have one.
 """
 
 from services.serving.contract import (
     BASELINE_MIN_MATCHES,
     DEFINITION,
+    CollectorRun,
     CombatFact,
     Conflict,
     Contribution,
@@ -90,6 +106,7 @@ from services.serving.contract import (
     Participant,
     PhaseSpan,
     Quality,
+    RunResult,
     ServingError,
     StaleWriter,
     StreamEvent,
@@ -106,13 +123,14 @@ from services.serving.reader import (
     fetch,
     reading,
 )
-from services.serving.sources import load_batch, read_ledger
+from services.serving.sources import load_batch, load_run, read_ledger
 from services.serving.writer import (
     CANONICAL_ROLE,
     SIMULATION_ROLE,
     PublishResult,
     install,
     publish_recent,
+    publish_runs,
     publish_snapshot,
     write_sessions,
 )
@@ -120,6 +138,7 @@ from services.serving.writer import (
 __all__ = [
     "BASELINE_MIN_MATCHES",
     "CANONICAL_ROLE",
+    "CollectorRun",
     "CombatFact",
     "Conflict",
     "Contribution",
@@ -132,6 +151,7 @@ __all__ = [
     "PhaseSpan",
     "PublishResult",
     "Quality",
+    "RunResult",
     "SIMULATION_ROLE",
     "ServingError",
     "StaleWriter",
@@ -147,7 +167,9 @@ __all__ = [
     "fetch",
     "install",
     "load_batch",
+    "load_run",
     "publish_recent",
+    "publish_runs",
     "publish_snapshot",
     "read_ledger",
     "reading",
