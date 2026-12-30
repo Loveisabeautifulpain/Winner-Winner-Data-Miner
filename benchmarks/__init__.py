@@ -3,7 +3,7 @@
 Run everything on F014: python -m unittest discover -s benchmarks -p "test_*.py" -v
 in the integration runtime. Lines that start with EVIDENCE have the raw runs.
 
-Import from the modules. Only jobs needs PySpark.
+Import from the modules. Only jobs and real016 need PySpark.
 
 repeat      repeat(name, action, output=, repeats=3, warmup=1, observe=, scope=) keeps
             every run and refuses an output that changes between runs.
@@ -30,6 +30,9 @@ kafka_io    Go publisher, topics, copies to other topics, stop and start of the 
 jobs        reference_silver and spark_silver with the same scope, scan_events for JSON
             and Parquet, follow(...) for the latency of path B.
 f014        The fixture and its oracle.
+real016     validate(spark, conn, data_root, work_root) reconciles a Steam snapshot from
+            Bronze to the dashboard and returns counts without IDs (TASK-016).
+            temporary_database() and evidence_line(report) go with it. Needs PySpark.
 
 Rules: damage is a Decimal with 9 places, rounded half up, and the tolerance is 0. None
 is unknown and never 0. Output is compared before speed. A replicated load has its own
