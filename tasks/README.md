@@ -4,7 +4,7 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 
 **Tiến độ trên main** — Mốc `da31332` hoàn thành TASK-001–008. Bốn dòng 001–004 giữ nguyên lịch sử, kể cả trạng thái PLANNED ghi trước pilot 004. Xem ưu tiên ở bảng dưới và kiểm tra môi trường trước khi giao.
 
-**Có thể giao** — TASK-015.
+**Có thể giao** — Chưa có task READY.
 
 | Task | Priority | Chủ trì | Phụ thuộc | Trạng thái |
 |---|---|---|---|---|
@@ -22,7 +22,7 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 | [012 · Giải đấu và trận mô phỏng](TASK-012.md) | P0 | Claude Code | 010 | ACCEPTED |
 | [013 · Detector chiến thuật và đánh giá](TASK-013.md) | P1 | Claude Code | 007 | ACCEPTED |
 | [014 · Tích hợp, chất lượng và benchmark](TASK-014.md) | P1 | Claude Code | 011,012,013 | ACCEPTED |
-| [015 · Tái lập và chuẩn bị phát hành](TASK-015.md) | P1 | Claude Code | 014 | READY |
+| [015 · Tái lập và chuẩn bị phát hành](TASK-015.md) | P1 | Claude Code | 014 | ACCEPTED |
 
 ## Chuyển đổi đặc tả Phase 0
 
