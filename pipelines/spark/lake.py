@@ -97,9 +97,12 @@ def row_line(columns, row):
     })
 
 
-def logical_digests(session, frames):
-    """Rows and a digest per table that ignores order, files and partitions."""
-    parts = [frame.rdd.map(partial(_digest_row, table, columns_of(table)))
+def logical_digests(session, frames, columns=columns_of):
+    """Rows and a digest per table that ignores order, files and partitions.
+
+    columns(table) gives the contract columns of tables outside this package.
+    """
+    parts = [frame.rdd.map(partial(_digest_row, table, columns(table)))
              for table, frame in frames.items()]
     found = session.sparkContext.union(parts).reduceByKey(_add, 2).collectAsMap()
     return {
