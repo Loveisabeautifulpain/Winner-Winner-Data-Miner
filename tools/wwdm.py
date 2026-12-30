@@ -552,7 +552,9 @@ def offline(d,args,extra=None):
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         env={k:ENV[k] for k in ('PATH','LANG','GOROOT') if k in ENV}
-        env.update(HOME=tmp,GOCACHE=str(HOME/'go-cache'),GOPROXY='off',GOENV='off',
+        # Keep the temporary HOME isolated, but reuse the pre-downloaded, pinned Go SDK.
+        modules=sp.check_output(['go','env','GOMODCACHE'],env=ENV,text=True).strip()
+        env.update(HOME=tmp,GOMODCACHE=modules,GOCACHE=str(HOME/'go-cache'),GOPROXY='off',GOENV='off',
                    GOWORK='off',GOTOOLCHAIN='local',GOSUMDB='off',GOTELEMETRY='off')
         if extra: env.update(extra)
         p=sp.run(['unshare','-Urn',sys.executable,'-c',NET,*args],cwd=d,env=env,

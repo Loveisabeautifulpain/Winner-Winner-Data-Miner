@@ -25,6 +25,7 @@ const DefaultWorkers = 2
 
 // Options configures Run and NewSamples. The zero value is ready for live use.
 type Options struct {
+	Bronze       storage.Backend      // nil selects the original local store
 	Transport    http.RoundTripper    // nil means the real network; tests inject a mock safe for concurrent use
 	Clock        limiter.Clock        // nil means the system clock
 	Jitter       func() time.Duration // added to backoff; nil means random, 0 to 500 ms; must be safe for concurrent use
@@ -127,11 +128,14 @@ func Run(ctx context.Context, records []discovery.Record, dataDir, runID string,
 	}
 
 	// Find local problems before the first request.
-	store := storage.New(dataDir)
+	store := opts.Bronze
+	if store == nil {
+		store = storage.New(dataDir)
+	}
 	prepared := map[string]bool{}
 	for _, r := range records {
 		if !prepared[r.Shard] {
-			if err := store.Prepare(r.Shard); err != nil {
+			if err := store.Preflight(ctx, r.Shard); err != nil {
 				return Report{}, err
 			}
 			prepared[r.Shard] = true
@@ -214,7 +218,7 @@ func unique(records []discovery.Record) ([]discovery.Record, error) {
 // worker holds what the goroutines of one run share.
 type worker struct {
 	client *pubg.Client
-	store  *storage.Store
+	store  storage.Backend
 	clock  limiter.Clock
 	retry  retrier
 }
@@ -331,11 +335,14 @@ func (w *worker) collect(ctx context.Context, r discovery.Record, o *outcome) er
 	}
 	defer release()
 
-	old, hasManifest := w.store.Manifest(r.Shard, r.MatchID)
+	old, hasManifest, raw, err := w.store.Lookup(ctx, r.Shard, r.MatchID)
+	if err != nil {
+		return err
+	}
 	var telemetryURL string
 	var matchDigest, telemetryDigest storage.Digest
 	matchOK, telemetryOK := false, false
-	if raw, err := w.store.Read(storage.Matches, r.Shard, r.MatchID); err == nil {
+	if raw != nil {
 		matchDigest = storage.DigestOf(raw)
 		if !hasManifest || matchDigest == old.Match() {
 			telemetryURL, err = pubg.CheckMatch(raw, r.Shard, r.MatchID)
@@ -344,7 +351,10 @@ func (w *worker) collect(ctx context.Context, r discovery.Record, o *outcome) er
 	}
 	if hasManifest {
 		telemetryDigest = old.Telemetry()
-		telemetryOK = w.store.Verify(storage.Telemetry, r.Shard, r.MatchID, telemetryDigest)
+		telemetryOK, err = w.store.CheckTelemetry(ctx, r.Shard, r.MatchID, telemetryDigest)
+		if err != nil {
+			return err
+		}
 	}
 	if matchOK && telemetryOK {
 		o.result.Outcome = pubg.OutcomeSkipped
@@ -388,7 +398,7 @@ func (w *worker) collect(ctx context.Context, r discovery.Record, o *outcome) er
 		telemetryDigest = storage.DigestOf(newTelemetry)
 	}
 
-	err = w.store.Publish(newMatch, newTelemetry, storage.Manifest{
+	err = w.store.Commit(ctx, newMatch, newTelemetry, storage.Manifest{
 		SchemaVersion:         storage.SchemaVersion,
 		Shard:                 r.Shard,
 		MatchID:               r.MatchID,

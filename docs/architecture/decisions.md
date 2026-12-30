@@ -11,6 +11,10 @@
 | 007 | Chưa chọn | Dashboard đọc API truy vấn Gold. Redis, queue và distributed limiter phục vụ tra cứu theo yêu cầu khi phát sinh | Có traffic thật, nhiều worker hoặc nhiều request trùng |
 | 008 | Đang áp dụng · 25/12/2026 | Theo [quy ước dự án](../../AGENTS.md), dùng [`tools/wwdm.py`](../../README.md#tự-động-hóa) để điều phối agent, chạy test và lưu checkpoint. Mở rộng controller chung cho các task sau. Codex tổng hợp kết quả. Chủ dự án quyết định nghiệm thu và quản lý Git trên repo chính. | Khi thay đổi quyền của agent hoặc cách áp dụng patch |
 
+## 30/12/2026 · ADR 012 · Bronze trên S3
+
+Chủ dự án chọn chia sẻ raw giữa các môi trường qua S3. Mở rộng ADR 004 và 010 cho `collect` Steam. Dùng AWS SDK for Go v2 với SeaweedFS single-node hoặc endpoint S3 khác. Giữ filesystem cho chạy cục bộ và giải đấu. Một tiến trình ghi mỗi bucket, manifest ghi cuối. Silver và Gold giữ nguyên. Đây là cấu hình một máy, cần sao lưu riêng nếu ổ đĩa hỏng.
+
 ## Quy tắc thay đổi
 
 Giao TASK-001 theo baseline chỉ áp dụng lựa chọn liên quan cho task đó. Tech Lead ghi trạng thái, ngày, chủ quyết định, căn cứ, hệ quả và ADR thay thế khi có thay đổi. Không suy diễn việc phê duyệt các phase khác. Chốt phiên bản Go trong go.mod theo toolchain chạy được và ghi trong PR. Python, Spark, Java phải được kiểm tra tương thích và pin trước benchmark.

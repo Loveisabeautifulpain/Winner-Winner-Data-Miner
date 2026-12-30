@@ -6,7 +6,7 @@ CLI Go, cần Go từ 1.22. Chạy mọi lệnh từ root của repo.
 |---|---|---|
 | `discover --input` hoặc `--ids` | Không | Không |
 | `discover --live` | 1 GET tới Samples, tối đa 3 khi phải thử lại | `PUBG_API_KEY` |
-| `collect` | 2 GET mỗi trận mới, 0 với cặp đã tốt, chưa tính thử lại | Không |
+| `collect` | 2 GET PUBG mỗi trận mới, 0 GET PUBG với cặp đã tốt, chưa tính thử lại | Không |
 
 Chỉ chạy **một tiến trình cho mỗi data root**. Lệnh không tự khóa data root. Chưa chạy live ngoài một task live được giao.
 
@@ -113,6 +113,60 @@ docker run --rm --user "$(id -u):$(id -g)" -e PUBG_API_KEY -v "$PWD/data:/data" 
 ```
 
 `docker stop` gửi SIGTERM nên summary vẫn được ghi.
+
+## S3
+
+Chạy từ root bằng Bash. Hai Compose riêng, một collector ghi mỗi bucket. Chỉ `collect` dùng S3. `discover` lưu danh sách trên host. Lệnh `tournaments` cần `WWDM_STORAGE_BACKEND=filesystem`.
+
+### Chuẩn bị một lần
+
+Thêm nhóm Standalone từ [.env.example](../.env.example) vào `.env` riêng, không ghi đè key hiện có. Đặt access key và secret riêng cho S3, có thể sinh bằng `openssl rand -hex 24` cho mỗi giá trị. Giữ `.env` ở quyền 600. Không chia sẻ kết quả `docker compose config` chứa bí mật.
+
+```bash
+umask 077
+mkdir -p "$HOME/wwdm-collection"/{collector,storage/seaweedfs}
+docker network inspect wwdm-raw >/dev/null 2>&1 || docker network create wwdm-raw
+```
+
+Nếu đổi đường dẫn hoặc tên mạng trong ENV, tạo đúng thư mục và mạng đó. `WWDM_STORAGE_PATH` chứa dữ liệu nội bộ SeaweedFS, chỉ storage được mount. `WWDM_COLLECTOR_PATH` được mount vào `/data` để giữ `runs/`. Khi chuyển ổ đĩa cần dừng dịch vụ và chuyển cả thư mục storage trước khi bật lại.
+
+### Vận hành
+
+```bash
+export WWDM_UID="$(id -u)" WWDM_GID="$(id -g)"
+storage=(docker compose --env-file .env -f infra/compose/seaweedfs.yaml)
+crawler=(docker compose --env-file .env -f infra/compose/collector.yaml)
+"${storage[@]}" up -d --wait
+"${crawler[@]}" build
+"${storage[@]}" ps
+```
+
+Từ đây chỉ chạy live khi chủ dự án chủ động yêu cầu. Chỉ truyền key PUBG cho discovery. Mỗi lệnh lấy một mẫu, không bảo đảm đủ 1.000 trận.
+
+```bash
+batch="steam-$(date -u +%Y%m%dT%H%M%S%NZ)"
+"${crawler[@]}" run --rm -e PUBG_API_KEY collector discover \
+  --live --shard steam --run-id "$batch"
+snapshot="/data/runs/$batch/ids.jsonl"
+"${crawler[@]}" run --rm collector collect --snapshot "$snapshot" \
+  --run-id "$batch" --workers 2
+```
+
+Kiểm tra exit code và `runs/<run-id>/summary.json` trên host. Mỗi trận ghi lần lượt `bronze/telemetry`, `bronze/matches` rồi `bronze/manifests` theo cùng đuôi `<shard>/<match_id>.json`. Kiểm tra SHA-256 theo manifest trước khi dùng. Sau khi tất cả cặp hoàn thành, collector ghi danh sách ID vào `bronze/snapshots/<run-id>/ids.jsonl`. Nếu bước cuối lỗi, CLI trả 1 dù tổng cặp đã đủ. Mỗi run ID phải duy nhất trong bucket.
+
+Khi S3 lỗi, collector ngừng nhận trận mới sau retry. Khởi động lại storage rồi dùng đúng snapshot với run ID mới. Cặp đạt được đọc lại từ S3 để xác minh, không gọi PUBG cho cặp đó. Với B2 cần tính lưu lượng đọc. Giữ timeout mặc định 60 giây khi mới bật storage.
+
+```bash
+"${crawler[@]}" run --rm collector collect --snapshot "$snapshot" \
+  --run-id "retry-$(date -u +%Y%m%dT%H%M%S%NZ)"
+# Khi không cần storage
+"${storage[@]}" down
+```
+
+### LAN và B2
+
+- Mặc định chỉ công bố S3 tại `127.0.0.1:8333`. Để mở LAN, cấu hình WSL mirrored, giới hạn Windows/Hyper-V firewall cho IP của PC, đổi `WWDM_S3_BIND` thành IP LAN của laptop và chạy lại `up -d --wait`. Kiểm tra bằng `Test-NetConnection <IP-laptop> -Port 8333` trên PC. Dùng mạng tin cậy hoặc tunnel. Không mở cổng quản trị. Credential khởi tạo SeaweedFS có quyền quản trị, không cấp cho máy chỉ đọc.
+- Với B2, dùng ENV riêng cho collector, endpoint HTTPS không chứa tên bucket, region, bucket đã tạo và application key có quyền kiểm tra bucket, đọc và ghi. Bật mạng Docker riêng như trên, không cần chạy SeaweedFS. Client dùng SigV4 và path-style. Đổi endpoint không di chuyển dữ liệu cũ. Chưa kiểm thử trên B2 thật.
 
 ## Bảo vệ key
 
