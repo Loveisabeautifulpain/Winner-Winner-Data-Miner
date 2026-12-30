@@ -22,7 +22,7 @@ Repo gồm bộ đặc tả, collector viết bằng Go và controller điều p
 | TASK-006 · Silver | Đã merge qua PR #8. Chuẩn hóa bằng Python, xuất JSONL và báo cáo chất lượng |
 | TASK-007 · Spark | `d04e352` · Bronze → Silver và Gold Parquet, kiểm thử offline đạt |
 | TASK-008 · Simulator | `da31332` · Phát lại telemetry qua JSONL, báo cáo phiên |
-| TASK-009–015 | Xem [bảng công việc](tasks/README.md) |
+| TASK-009–016 | Xem [bảng công việc](tasks/README.md) |
 
 Bảng này mô tả mã nguồn, không thay cho kết luận nghiệm thu. Lead cập nhật nghiệm thu tại [backlog](tasks/README.md).
 
@@ -57,7 +57,7 @@ python3 tools/wwdm.py 009 resume
 python3 tools/wwdm.py 009 apply
 ```
 
-Cú pháp chung là `python3 tools/wwdm.py {002,003,004,005,006,007,008,009,010,011,012,013,014,015} {check,run,status,resume,apply}`.
+Cú pháp chung là `python3 tools/wwdm.py {002,003,004,005,006,007,008,009,010,011,012,013,014,015,016} {check,run,status,resume,apply}`.
 
 | Lệnh | Tác dụng |
 |---|---|
@@ -196,7 +196,7 @@ python3 tools/wwdm.py 005 live --tournament-id cn-lrwa26
 - Từ TASK-005, chủ dự án dùng `sync --accept NNN --write` để nghiệm thu trực tiếp. Lệnh không yêu cầu bằng chứng merge, checkpoint hay trạng thái nghiệm thu của các task phụ thuộc. Controller vẫn dùng phụ thuộc để tính READY/PLANNED cho các task còn lại. Giữ nguyên bốn dòng lịch sử 001–004.
 - `python3 tools/wwdm.py doctor 007` kiểm tra CLI, Go loopback và Spark SQL đọc ghi Parquet trong thư mục tạm. Controller tự build image Compose và kiểm tra bằng Python trong container. Kiểm tra phiên bản CLI không xác minh đăng nhập. Dùng `check` trên branch sạch để kiểm tra cả đầu vào và baseline.
 
-### Workflow 009–015
+### Workflow 009–016
 
 Mỗi task khai báo phạm vi trong bảng thực thi. Controller đối chiếu với danh sách cho phép, kiểm tra phụ thuộc và chạy unittest từ thư mục triển khai rồi đến `tests/acceptance/test_taskNNN.py`. Bằng chứng chỉ số dùng dòng `EVIDENCE ` kèm số đo tổng hợp đã lọc. Không bỏ qua test thiếu hoặc bị skip.
 
@@ -209,12 +209,26 @@ Mỗi task khai báo phạm vi trong bảng thực thi. Controller đối chiế
 | 013 | spark | Normalize, `pipelines/episodes`, `pipelines/spark`. Chỉ mở phạm vi serving hoặc dashboard đã tồn tại, khi đó dùng integration |
 | 014 | integration | `benchmarks`, hồi quy và đối soát end-to-end |
 | 015 | integration | Smoke test trong `infra/compose`, runbook trong `docs`, dependency locks trong `locks` |
+| 016 | integration | `benchmarks`, đối soát snapshot Steam thật qua Silver, Gold, PostgreSQL và Dashboard |
 
 Build lần đầu cần Docker Hub, Maven Central, apt và pip. Controller chỉ dùng Compose từ repo gốc. Các mount bổ sung chỉ đọc theo runtime. Mỗi lệnh test tạo container riêng với tmpfs và loopback. Không dùng broker hay database trên máy chủ. Dữ liệu dịch vụ mất khi container thoát, nên kiểm tra restart và recovery trong cùng một ca. Dùng `WWDM_KAFKA`, `WWDM_KAFKA_PID`, `WWDM_KAFKA_CONFIG`, `KAFKA_HOME` và `WWDM_PG_DSN` trong container tương ứng. Go unit chạy trên host trong namespace riêng. Để kiểm tra Go với Kafka, QA Python gọi Go trong container streaming.
 
 Chạy `python3 tools/wwdm.py doctor 009` để thử gửi một bản ghi Kafka và đọc lại bằng Spark. Dùng `doctor 013` để kiểm Spark và Parquet. Sau khi commit cấu hình, chạy `check` trên branch sạch của từng task trước `run`. Không chạy đồng thời hai controller trong cùng thư mục.
 
 Chạy `python3 tools/wwdm.py sync --accept 010` để xem trước. Thêm `--write` để ghi trạng thái ACCEPTED lên board và cập nhật các file task. Board không tự ghi khi push.
+
+### TASK-016
+
+Chạy trên branch sạch sau khi commit đặc tả, board và controller. Chọn thư mục Bronze thật ngoài Git có manifests, matches và telemetry cho Steam. Ví dụ với pilot 004 có một lần thu thập, thử trước một trận. Đặt WWDM_LIMIT=0 trước check và run nếu muốn dùng toàn bộ. Chọn theo tên manifest tăng dần.
+
+```bash
+snapshots=("$HOME"/wwdm-collection/pilot-004/*/bronze)
+export WWDM_BRONZE="${snapshots[0]}"
+export WWDM_LIMIT=1
+python3 tools/wwdm.py 016 check && python3 tools/wwdm.py 016 run
+```
+
+Controller kiểm tra checksum, lưu dấu vân tay tập đã chọn khi run và đối chiếu khi resume. Chỉ QA 016 nhận bản sao tạm chỉ đọc của các bộ đã chọn trong container không có mạng ngoài. Không cần key. Không có bằng chứng REAL016 hợp lệ thì không duyệt. Xem tiến độ bằng `python3 tools/wwdm.py 016 status`.
 
 ### Thêm task offline
 

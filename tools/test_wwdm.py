@@ -123,7 +123,7 @@ class ControllerTests(unittest.TestCase):
         paths = {'009':'internal/simulator/publisher.go','010':'db/views.sql',
                  '011':'apps/dashboard/history.py','012':'apps/dashboard/session.py',
                  '013':'pipelines/episodes/rule.py','014':'reports/parity.md',
-                 '015':'locks/release.lock'}
+                 '015':'locks/release.lock','016':'benchmarks/validate.py'}
         self.assertTrue(set(paths) <= set(app.task_ids()))
         for task,path in paths.items():
             profile = app.load_profile(task)
@@ -134,6 +134,70 @@ class ControllerTests(unittest.TestCase):
                 self.assertFalse(profile.allows(invalid), invalid)
         self.assertTrue(app.load_profile('009').allows('infra/compose/broker.yaml'))
         self.assertFalse(app.load_profile('009').allows('pipelines/spark/logic.py'))
+
+    def steam_snapshot(self):
+        root = self.root/'bronze'
+        app.ROOT = self.root/'repo'
+        app.TASK = '016'
+        app.PROFILE = app.load_profile('016')
+        app.QA = 'tests/acceptance/test_task016.py'
+        app.config = app.Settings(bronze=str(root),limit=1)
+        for kind in ('matches','telemetry','manifests'):
+            (root/kind/'steam').mkdir(parents=True)
+        for mid in ('a','b'):
+            meta = dict(schema_version=1,shard='steam',match_id=mid,status='complete',
+                        telemetry_verification='asset_link',fetched_at='2026-01-01T00:00:00Z')
+            for folder,key,value in [('matches','match',{'data':{'id':mid}}),
+                                     ('telemetry','telemetry',[{'_T':'test'}])]:
+                raw = json.dumps(value).encode()
+                (root/folder/'steam'/f'{mid}.json').write_bytes(raw)
+                meta[key+'_sha256'] = hashlib.sha256(raw).hexdigest()
+                meta[key+'_bytes'] = len(raw)
+            (root/'manifests/steam'/f'{mid}.json').write_text(json.dumps(meta))
+        return root
+
+    def test_016_snapshot_integrity(self):
+        root = self.steam_snapshot()
+        selected = app.snapshot016()
+        self.assertEqual(selected['matches'],1)
+        app.config = app.Settings(bronze=str(root))
+        self.assertEqual(app.snapshot016()['matches'],2)
+        with patch.object(app,'get',return_value=selected), patch.object(app,'container_python') as run:
+            with self.assertRaisesRegex(RuntimeError,'checkpoint'):
+                app.offline(self.root,app.qa_command())
+            run.assert_not_called()
+        data = root/'telemetry/steam/a.json'
+        data.write_bytes(b'[]')
+        with self.assertRaisesRegex(RuntimeError,'checksum'):
+            app.snapshot016()
+        data.unlink()
+        data.symlink_to('b.json')
+        with self.assertRaisesRegex(RuntimeError,'symlink'):
+            app.snapshot016()
+
+    def test_016_qa_evidence_and_isolation(self):
+        self.steam_snapshot()
+        for folder in ('pipelines','tests/acceptance'):
+            (self.root/folder).mkdir(parents=True)
+        evidence = 'EVIDENCE REAL016 bronze=1 silver=1 gold=1 serving=1 dashboard=1 events=1 rejected=0 gold_rows=5 kills=2 mismatches=0'
+        with patch.object(app,'get',return_value=app.snapshot016()), patch.object(app.sp,'run') as run:
+            result = run.return_value
+            result.returncode = 0
+            result.stdout = b'OK'
+            app.offline(self.root,app.python_test('benchmarks'))
+            self.assertNotIn('WWDM_REAL_ROOT=/snapshot',run.call_args.args[0])
+            for line in (evidence,'',evidence.replace('events=1','events=2'),evidence+'\n'+evidence):
+                result.stdout = f'private\nRan 1 test in 1.00s\nOK\n{line}\n'.encode()
+                rc,msg = app.offline(self.root,app.qa_command())
+                self.assertEqual(rc==0,line==evidence)
+                self.assertNotIn('private',msg)
+                argv = run.call_args.args[0]
+                self.assertIn('WWDM_REAL_ROOT=/snapshot',argv)
+                self.assertTrue(any(x.endswith(':/snapshot:ro') for x in argv))
+            run.side_effect = app.sp.TimeoutExpired('qa',1,output=b'private')
+            rc,msg = app.offline(self.root,app.qa_command())
+            self.assertEqual(rc,1)
+            self.assertNotIn('private',msg)
 
     def test_overview_scope(self):
         profile = app.load_profile('011')

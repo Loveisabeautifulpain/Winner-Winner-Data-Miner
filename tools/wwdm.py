@@ -155,6 +155,7 @@ BACKLOG = {
     '013': ('spark', ['pipelines/episodes', 'pipelines/spark'], ['services/serving', 'apps/dashboard']),
     '014': ('integration', ['benchmarks'], ['reports']),
     '015': ('integration', ['infra/compose'], ['docs', 'locks']),
+    '016': ('integration', ['benchmarks'], []),
 }
 
 
@@ -300,6 +301,10 @@ def load_profile(task):
         require(task in BACKLOG and not extra,'Workflow chưa đăng ký.')
         service, suites, others = BACKLOG[task]
         require(dirs == suites + others, 'Sai phạm vi workflow '+task)
+        if task == '016':
+            scope = ('Offline real Steam snapshot required for acceptance. Only QA execution receives '
+                     'WWDM_REAL_ROOT. Agents never inspect local data. Synthetic unit tests only.')
+            focus = 'tasks/TASK-016.md including real replay and the exact REAL016 evidence line'
         if task == '013':
             dirs = suites + [x for x in others if (ROOT/x).is_dir()]
             if len(dirs) > len(suites):
@@ -402,10 +407,80 @@ def verify_fixture_images(directory):
     return len(entries)
 
 
-def container_python(source,args):
+def snapshot016(destination=None):
+    """Validate selected Bronze triples and fingerprint only the files QA consumes."""
+    root = Path(config.bronze).resolve()
+    require(not root.is_relative_to(ROOT), 'WWDM_BRONZE phải ngoài repo.')
+    manifests = root/'manifests/steam'
+    require(manifests.resolve()==manifests and manifests.is_dir(),
+            'WWDM_BRONZE thiếu manifests/steam. Chọn snapshot pilot 004.')
+    selected = sorted(manifests.glob('*.json'))[:config.limit or None]
+    require(selected and len(selected)>=config.limit, 'Không đủ manifest Steam cho WWDM_LIMIT.')
+    fingerprint = hashlib.sha256()
+    events = 0
+    try:
+        for manifest in selected:
+            mid = manifest.stem
+            require(re.fullmatch('[A-Za-z0-9_-]+', mid), 'Tên manifest sai.')
+            for folder in ('manifests','matches','telemetry'):
+                relative = Path(folder)/'steam'/manifest.name
+                path = root/relative
+                require(path.resolve()==path and path.is_file(), 'Thiếu file Bronze hoặc có symlink.')
+                if destination:
+                    target = destination/'bronze'/relative
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copyfile(path,target)
+                    path = target
+                if folder=='manifests':
+                    meta = read(path)
+                    require(meta['telemetry_verification']=='asset_link' and meta['status']=='complete'
+                            and meta['schema_version']==1 and meta['shard']=='steam' and meta['match_id']==mid,
+                            'Manifest Steam không hợp lệ.')
+                    fingerprint.update(bytes.fromhex(digest(path)))
+                else:
+                    key = 'match' if folder=='matches' else 'telemetry'
+                    require(path.stat().st_size==meta[key+'_bytes'] and digest(path)==meta[key+'_sha256'],
+                            'Sai kích thước hoặc checksum Bronze.')
+                    if folder=='telemetry':
+                        rows = read(path)
+                        require(isinstance(rows,list) and rows, 'Telemetry rỗng hoặc sai định dạng.')
+                        events += len(rows)
+                        del rows
+                    else:
+                        require(read(path)['data']['id']==mid, 'Match không khớp manifest.')
+    except (ValueError, KeyError, TypeError, OSError):
+        raise RuntimeError('Không đọc được bộ Bronze Steam hợp lệ.') from None
+    return dict(matches=len(selected),events=events,sha256=fingerprint.hexdigest())
+
+
+def real_qa016(source,args):
+    with tempfile.TemporaryDirectory(dir=HOME) as tmp:
+        selected = snapshot016(Path(tmp))
+        require(selected==get('snapshot016'), 'Snapshot khác checkpoint.')
+        try:
+            rc,output = container_python(source,args,real_root=tmp)
+        except sp.TimeoutExpired:
+            return 1,'ERROR REAL016 timeout'
+    # Never forward arbitrary test output, exception details or identifiers.
+    n = selected['matches']
+    prefix = (f"EVIDENCE REAL016 bronze={n} silver={n} gold={n} serving={n} "
+                f"dashboard={n} events={selected['events']} ")
+    lines = output.splitlines()
+    results = [s for s in lines if re.fullmatch(r'Ran [1-9][0-9]* tests? in [0-9.]+s',s)]
+    metrics = [s for s in lines if s.startswith('EVIDENCE REAL016')]
+    pattern = prefix + r'rejected=[0-9]{1,10} gold_rows=[1-9][0-9]{0,9} kills=[0-9]{1,10} mismatches=0'
+    if (rc or len(results)!=1 or 'OK' not in lines or '... skipped ' in output
+            or len(metrics)!=1 or not re.fullmatch(pattern,metrics[0])):
+        return 1,'ERROR REAL016 QA failed or missing matching evidence'
+    return 0,'\n'.join([results[0],'OK',metrics[0]])
+
+
+def container_python(source,args,real_root=None):
     cmd,env = compose_command(source)
     service = runtime_service()
     mounts = workflow_mounts(source)
+    if real_root:
+        mounts.extend(['--volume',f'{real_root}:/snapshot:ro','--env','WWDM_REAL_ROOT=/snapshot'])
     artifacts = None
     if TASK=='011' and args==qa_command()[1:]:
         artifacts = Path(tempfile.mkdtemp(prefix='qa-figures-',dir=HOME))
@@ -470,6 +545,8 @@ producer.close()
 
 def offline(d,args,extra=None):
     if python_profile() and args[0]=='python':
+        if TASK=='016' and args==qa_command():
+            return real_qa016(d,args[1:])
         return container_python(d,args[1:])
     # A new network namespace, with only loopback for httptest.
     import tempfile
@@ -1175,10 +1252,13 @@ def qa_code(d,new,k,old,feedback):
         if old:(q/QA).write_text(old)
         focus=PROFILE.qa_focus
         if python_profile():
+            policy = ('Use WWDM_REAL_ROOT for acceptance. Print REAL016 on a fresh line with flush=True. '
+                      'Synthetic fixtures for negative cases only.' if TASK=='016' else
+                      'Print concise synthetic metrics prefixed EVIDENCE for the lead. Use synthetic data only.')
             text=agent(k+'-design','agy',q,f"""Independent QA. Read GEMINI.md and docs/testing/test-strategy.md.
 Before inspecting implementation derive expected values from AC and fixtures. No writes or tests.
 Return exactly one fenced python code block with the complete {QA} using unittest, absolute imports from repo root.
-Preserve prior QA coverage in the existing file and extend for required fixes. Controller runs unittest discover. Print concise synthetic metrics prefixed EVIDENCE for the lead. Use temp directories, synthetic data only, no skips. Test {focus}.
+Preserve prior QA coverage in the existing file and extend for required fixes. Controller runs unittest discover. {policy} Use temp directories, no skips. Test {focus}.
 Prior feedback follows.\n"""+feedback)
             blocks=re.findall(r'```(?:python|py)[ \t]*\n(.*?)\n```',text,re.S)
             require(len(blocks)==1 and 'def test_' in blocks[0],'Thiếu QA Python hợp lệ.')
@@ -1405,9 +1485,16 @@ def dispatch(op, report_only=False, extend=False):
     if op=='resume':require(base,'Chưa chạy run.')
     if base and op!='check':
         require(head(ROOT)==base and get('branch')==git(ROOT,'branch','--show-current'),'HEAD hoặc branch thay đổi.')
+    if TASK=='016':
+        selected = snapshot016()
+        if base and op!='check':
+            require(selected==get('snapshot016'), 'Snapshot khác checkpoint.')
+        log('Steam Bronze đã xác minh:',selected['matches'],'trận,',selected['events'],'sự kiện')
     preflight()
     current=head(ROOT)
     if op!='check' and not base:
+        if TASK=='016':
+            save('snapshot016',selected)
         save('task-spec', specification(TASK))
         save('task-sha256', spec_hash(TASK))
         if PROFILE:save('go-profile', asdict(PROFILE))

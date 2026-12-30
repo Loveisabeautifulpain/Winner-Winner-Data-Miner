@@ -4,7 +4,7 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 
 **Tiến độ trên main** — Mốc `da31332` hoàn thành TASK-001–008. Bốn dòng 001–004 giữ nguyên lịch sử, kể cả trạng thái PLANNED ghi trước pilot 004. Xem ưu tiên ở bảng dưới và kiểm tra môi trường trước khi giao.
 
-**Có thể giao** — Chưa có task READY.
+**Có thể giao** — TASK-016.
 
 | Task | Priority | Chủ trì | Phụ thuộc | Trạng thái |
 |---|---|---|---|---|
@@ -23,6 +23,7 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 | [013 · Detector chiến thuật và đánh giá](TASK-013.md) | P1 | Claude Code | 007 | ACCEPTED |
 | [014 · Tích hợp, chất lượng và benchmark](TASK-014.md) | P1 | Claude Code | 011,012,013 | ACCEPTED |
 | [015 · Tái lập và chuẩn bị phát hành](TASK-015.md) | P1 | Claude Code | 014 | ACCEPTED |
+| [016 · Đối soát pipeline trên snapshot thật](TASK-016.md) | P1 | Claude Code | 015 | READY |
 
 ## Chuyển đổi đặc tả Phase 0
 
@@ -33,9 +34,15 @@ READY nghĩa là có thể giao theo baseline đã xác định. PLANNED nghĩa 
 | 007 đánh giá độc lập | 013 AC3–4 và QA riêng |
 | 008 Spark Q8 | 007 batch, 013 parity episode, 014 benchmark |
 
+## Dữ liệu từ TASK-016 trở đi
+
+Theo quyết định của chủ dự án, mọi task từ TASK-016 phải dùng dữ liệu thật để nghiệm thu. Ưu tiên chạy lại snapshot thật được phép lưu ngoài Git. Fixture tổng hợp vẫn dùng cho unit test, hồi quy và ca biên. Nếu thiếu dữ liệu thật, ghi NOT RUN kèm lý do và để mở phần nghiệm thu tương ứng.
+
+Khi giao task, nêu nguồn dữ liệu, phạm vi và cách kiểm chứng. Chỉ gọi API khi task được giao có phạm vi live và thông tin xác thực được cấp ngoài Git. Chỉ đưa bằng chứng tổng hợp đã lọc vào báo cáo và prompt.
+
 ## Điều kiện vận hành
 
-`tools/wwdm.py` hỗ trợ 002–015. [TASK-005](TASK-005.md) dùng 003 và fixture F005. APPROVE của vòng offline chỉ áp dụng cho patch offline. AC4 dùng [lệnh live riêng](../README.md#task-005--kiểm-chứng-một-trận-giải) với quyền của chủ dự án, một giải, một trận và tối đa 4 GET. TASK-006 dùng Python và fixture F006. TASK-007 dùng PySpark, TASK-008 dùng Go. TASK-009–015 dùng cấu hình Workflow. Xem [các môi trường kiểm thử](../README.md#workflow-009015). Xem [hướng dẫn mở rộng](../README.md#thêm-task-offline) trước khi giao tự động. Xem [báo cáo 004](../reports/pilot.md) để biết phạm vi số đo tại thời điểm pilot.
+`tools/wwdm.py` hỗ trợ 002–016. [TASK-016](TASK-016.md) dùng Workflow integration và snapshot Steam thật theo [hướng dẫn](../README.md#task-016). [TASK-005](TASK-005.md) dùng 003 và fixture F005. APPROVE của vòng offline chỉ áp dụng cho patch offline. AC4 dùng [lệnh live riêng](../README.md#task-005--kiểm-chứng-một-trận-giải) với quyền của chủ dự án, một giải, một trận và tối đa 4 GET. TASK-006 dùng Python và fixture F006. TASK-007 dùng PySpark, TASK-008 dùng Go. TASK-009–016 dùng cấu hình Workflow. Xem [các môi trường kiểm thử](../README.md#workflow-009016). Xem [hướng dẫn mở rộng](../README.md#thêm-task-offline) trước khi giao tự động. Xem [báo cáo 004](../reports/pilot.md) để biết phạm vi số đo tại thời điểm pilot.
 
 ```mermaid
 flowchart LR
@@ -55,6 +62,7 @@ flowchart LR
     T012 --> T014
     T013 --> T014
     T014 --> T015
+    T015 --> T016
     T005 -. dữ liệu giải nếu có .-> T012
 ```
 
