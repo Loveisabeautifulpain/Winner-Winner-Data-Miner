@@ -26,6 +26,15 @@ Repo gồm bộ đặc tả, collector viết bằng Go và controller điều p
 
 Bảng này mô tả mã nguồn, không thay cho kết luận nghiệm thu. Lead cập nhật nghiệm thu tại [backlog](tasks/README.md).
 
+## Collector và SeaweedFS
+
+Chuẩn bị `.env`, thư mục và mạng theo [hướng dẫn S3](services/collector.md#s3). Chạy từ root:
+
+```bash
+docker compose --env-file .env -f infra/compose/seaweedfs.yaml up -d --wait
+docker compose --env-file .env -f infra/compose/collector.yaml build
+```
+
 ## Khởi động
 
 1. Đọc [quyết định kiến trúc](docs/architecture/decisions.md) và [hướng dẫn collector](services/collector.md).
@@ -112,7 +121,7 @@ docker compose --env-file /dev/null run --rm --no-deps -T normalize
 docker compose --env-file /dev/null run --rm --no-deps -T normalize python -B -m unittest discover -s tests/acceptance -p test_task006.py
 ```
 
-Profile Compose `collector` dùng Dockerfile Go có sẵn để build và kiểm tra CLI offline. Quy trình pilot 004 và lệnh live 005 giữ nguyên cổng cấp quyền. Spark dùng container tạm cho kiểm thử.
+Trước khi chạy Go offline trên máy mới, chạy `go mod download` một lần để lưu các module AWS SDK vào cache. Profile Compose `collector` dùng Dockerfile Go có sẵn để build và kiểm tra CLI offline. Quy trình pilot 004 và lệnh live 005 giữ nguyên cổng cấp quyền. Spark dùng container tạm cho kiểm thử.
 
 ### Cấu hình môi trường
 

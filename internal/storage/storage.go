@@ -108,6 +108,11 @@ func (s *Store) Claim(ctx context.Context, shard, matchID string) (release func(
 	if abs, err := filepath.Abs(key); err == nil {
 		key = abs
 	}
+	return ClaimKey(ctx, key)
+}
+
+// ClaimKey serializes writers sharing a local path or an object key in this process.
+func ClaimKey(ctx context.Context, key string) (func(), error) {
 	for {
 		claims.Lock()
 		owner, busy := claims.active[key]
@@ -136,7 +141,15 @@ func (s *Store) Claim(ctx context.Context, shard, matchID string) (release func(
 // telemetry_verification, matching checksums do not prove a complete pair.
 func (s *Store) Manifest(shard, matchID string) (m Manifest, ok bool) {
 	raw, err := s.Read(Manifests, shard, matchID)
-	if err != nil || json.Unmarshal(raw, &m) != nil {
+	if err != nil {
+		return Manifest{}, false
+	}
+	return ParseManifest(raw, shard, matchID)
+}
+
+// ParseManifest applies the same completeness rules to every storage backend.
+func ParseManifest(raw []byte, shard, matchID string) (m Manifest, ok bool) {
+	if json.Unmarshal(raw, &m) != nil {
 		return Manifest{}, false
 	}
 	ok = m.SchemaVersion == SchemaVersion && m.Status == StatusComplete &&

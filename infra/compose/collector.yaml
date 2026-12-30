@@ -1,0 +1,30 @@
+name: wwdm-crawler
+services:
+  collector:
+    build:
+      context: ../..
+      args:
+        VERSION: ${WWDM_VERSION:-docker}
+    user: "${WWDM_UID:-1000}:${WWDM_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [raw]
+    environment:
+      WWDM_STORAGE_BACKEND: ${WWDM_STORAGE_BACKEND:-s3}
+      WWDM_S3_ENDPOINT: ${WWDM_S3_ENDPOINT:-http://seaweedfs:8333}
+      WWDM_S3_REGION: ${WWDM_S3_REGION:-us-east-1}
+      WWDM_S3_BUCKET: ${WWDM_S3_BUCKET:-wwdm-raw}
+      WWDM_S3_ACCESS_KEY: ${WWDM_S3_ACCESS_KEY:-}
+      WWDM_S3_SECRET_KEY: ${WWDM_S3_SECRET_KEY:-}
+    volumes:
+      - type: bind
+        source: ${WWDM_COLLECTOR_PATH:?set WWDM_COLLECTOR_PATH}
+        target: /data
+        bind:
+          create_host_path: false
+
+networks:
+  raw:
+    name: ${WWDM_NETWORK:-wwdm-raw}
+    external: true

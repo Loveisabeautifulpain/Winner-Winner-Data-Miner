@@ -2,7 +2,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,6 +22,7 @@ import (
 	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/discovery/tournament"
 	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/limiter"
 	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/pubg"
+	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/s3store"
 	"github.com/Loveisabeautifulpain/Winner-Winner-Data-Miner/internal/storage"
 )
 
@@ -48,11 +51,12 @@ const (
 
 // deps are the parts of the outside world that tests replace.
 type deps struct {
-	ctx       context.Context // nil means context.Background()
-	now       func() time.Time
-	getenv    func(string) string
-	transport http.RoundTripper // nil means the real network
-	clock     limiter.Clock     // for quota, backoff and run times; nil means the system clock
+	ctx        context.Context // nil means context.Background()
+	now        func() time.Time
+	getenv     func(string) string
+	storageEnv func(string) string
+	transport  http.RoundTripper // nil means the real network
+	clock      limiter.Clock     // for quota, backoff and run times; nil means the system clock
 
 	createResults func(path string) (collector.ResultsFile, error) // nil means the real file
 }
@@ -65,12 +69,15 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	context.AfterFunc(ctx, stop) // a second signal kills the process as usual
-	return runWith(args, stdout, stderr, deps{ctx: ctx, now: now, getenv: os.Getenv})
+	return runWith(args, stdout, stderr, deps{ctx: ctx, now: now, getenv: os.Getenv, storageEnv: os.Getenv})
 }
 
 func runWith(args []string, stdout, stderr io.Writer, d deps) int {
 	if d.ctx == nil {
 		d.ctx = context.Background()
+	}
+	if d.storageEnv == nil {
+		d.storageEnv = func(string) string { return "" }
 	}
 	if len(args) > 0 {
 		switch args[0] {
@@ -79,6 +86,10 @@ func runWith(args []string, stdout, stderr io.Writer, d deps) int {
 		case "collect":
 			return runCollect(args[1:], stdout, stderr, d)
 		case "tournaments":
+			if d.storageEnv("WWDM_STORAGE_BACKEND") == "s3" {
+				fmt.Fprintln(stderr, "tournaments requires filesystem storage")
+				return exitUsage
+			}
 			return runTournaments(args[1:], stdout, stderr, d)
 		}
 	}
@@ -172,6 +183,27 @@ func runCollect(args []string, stdout, stderr io.Writer, d deps) int {
 		fmt.Fprintf(stderr, "collect: %s: %v\n", *snapshot, err)
 		return exitError
 	}
+	var remote *s3store.Store
+	var backend storage.Backend
+	switch d.storageEnv("WWDM_STORAGE_BACKEND") {
+	case "", "filesystem":
+	case "s3":
+		for _, r := range records {
+			if r.Source == discovery.SourceTournamentMock || r.Source == discovery.SourceTournamentLive {
+				fmt.Fprintln(stderr, "tournament snapshots require filesystem storage")
+				return exitError
+			}
+		}
+		remote, err = s3store.New(d.storageEnv, *maxBody, *timeout)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return exitUsage
+		}
+		backend = remote
+	default:
+		fmt.Fprintln(stderr, "WWDM_STORAGE_BACKEND must be filesystem or s3")
+		return exitUsage
+	}
 	for _, source := range []struct {
 		name string
 		err  error
@@ -186,6 +218,7 @@ func runCollect(args []string, stdout, stderr io.Writer, d deps) int {
 		}
 	}
 	report, err := collector.Run(d.ctx, records, *dataDir, *runID, collector.Options{
+		Bronze:        backend,
 		Transport:     d.transport,
 		Clock:         d.clock,
 		Workers:       *workers,
@@ -196,6 +229,10 @@ func runCollect(args []string, stdout, stderr io.Writer, d deps) int {
 	})
 	for _, r := range report.Results {
 		if r.Outcome == pubg.OutcomeFailed {
+			if remote != nil {
+				fmt.Fprintf(stderr, "collect: %s: %s\n", r.Stage, r.Reason)
+				continue
+			}
 			fmt.Fprintf(stderr, "collect: %s/%s: %s: %s\n", r.Shard, r.MatchID, r.Stage, r.Reason)
 		}
 	}
@@ -209,6 +246,20 @@ func runCollect(args []string, stdout, stderr io.Writer, d deps) int {
 	}
 	if err != nil || s.Failed > 0 || s.Pending > 0 {
 		return exitError
+	}
+	if remote != nil {
+		// Re-encode validated records rather than copying arbitrary extra fields.
+		var snapshot bytes.Buffer
+		encoder := json.NewEncoder(&snapshot)
+		for _, record := range records {
+			if err := encoder.Encode(record); err != nil {
+				return exitError
+			}
+		}
+		if err := remote.PublishIDs(d.ctx, *runID, snapshot.Bytes()); err != nil {
+			fmt.Fprintln(stderr, "collect: snapshot publication failed:", err)
+			return exitError
+		}
 	}
 	return exitOK
 }
