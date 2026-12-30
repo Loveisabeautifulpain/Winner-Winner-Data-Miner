@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "exact": {
+    "python": "3.10.19",
+    "java": "17.0.9",
+    "scala": "2.12.18",
+    "spark": "3.5.8",
+    "kafka_broker": "3.9.1",
+    "kafka_clients": "3.9.1"
+  },
+  "series": {
+    "go": "1.22",
+    "postgresql": "15"
+  },
+  "images": {
+    "python": "python:3.10.19-slim-bookworm@sha256:23f63358922e79a794f71be8f3723c84e5ccca9638af3f74456dc73d6184499e",
+    "kafka": "apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed",
+    "go": "golang:1.22-bookworm@sha256:3d699e4d15d0f8f13c9195c0632a16702b8cbdece2955af1c23b37ae5d55a253"
+  },
+  "jars": {
+    "sql-kafka.jar": {
+      "artifact": "org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.8",
+      "sha256": "d2b7068eabce2a1267103625e58efae32f7ee384db1cbc22424532ad2ed95fb4"
+    },
+    "token-provider.jar": {
+      "artifact": "org.apache.spark:spark-token-provider-kafka-0-10_2.12:3.5.8",
+      "sha256": "85f44359b60943d262f37d1327ebb7931fe47e0392286fe3023299e25b84b0d8"
+    },
+    "pool.jar": {
+      "artifact": "org.apache.commons:commons-pool2:2.11.1",
+      "sha256": "ea0505ee7515e58b1ac0e686e4d1a5d9f7d808e251a61bc371aa0595b9963f83"
+    }
+  },
+  "not_run": {
+    "transitive_packages": "only direct Python packages are pinned, the smoke evidence lists what is installed",
+    "apt_packages": "postgresql-15 and base packages follow the Debian repository at build time",
+    "compose_services": "infra/compose/kafka.yaml and postgres.yaml need Docker outside the test runtime, and postgres:15-bookworm has no digest yet"
+  }
+}
