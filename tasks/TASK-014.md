@@ -1,6 +1,6 @@
 # TASK-014 · Tích hợp, chất lượng và benchmark
 
-P1 · Data Engineering & Analytics · READY · [PRD](../docs/product/requirements.md) PLATFORM01
+P1 · Data Engineering & Analytics · ACCEPTED · [PRD](../docs/product/requirements.md) PLATFORM01
 
 Phụ thuộc kỹ thuật gồm 011,012,013. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 

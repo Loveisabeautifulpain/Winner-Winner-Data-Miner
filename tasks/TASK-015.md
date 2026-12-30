@@ -1,6 +1,6 @@
 # TASK-015 · Tái lập và chuẩn bị phát hành
 
-P1 · Data Engineering & Analytics · PLANNED · [PRD](../docs/product/requirements.md) PLATFORM02
+P1 · Data Engineering & Analytics · READY · [PRD](../docs/product/requirements.md) PLATFORM02
 
 Phụ thuộc kỹ thuật gồm 014. Trước khi giao, kiểm tra [điều kiện vận hành](README.md) và [ADR](../docs/architecture/decisions.md).
 
