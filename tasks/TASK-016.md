@@ -1,6 +1,6 @@
 # TASK-016 · Đối soát pipeline trên snapshot thật
 
-P1 · Data Engineering & Analytics · READY · [PRD](../docs/product/requirements.md)
+P1 · Data Engineering & Analytics · ACCEPTED · [PRD](../docs/product/requirements.md)
 
 Phụ thuộc kỹ thuật gồm 015. Chạy offline với snapshot Steam của collector do chủ dự án cung cấp ngoài Git. Không gọi API. Xem [Bronze](../services/collector.md), [schema](../docs/architecture/data-model.md), [chỉ số](../docs/product/analytics.md) và [quy trình QA](../docs/testing/test-strategy.md).
 
