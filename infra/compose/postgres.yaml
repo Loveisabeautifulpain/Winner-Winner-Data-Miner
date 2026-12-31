@@ -1,6 +1,7 @@
 # PostgreSQL for the serving layer, separate from the test runtime.
-#   WWDM_PG_PASSWORD=... docker compose -f infra/compose/postgres.yaml up -d --wait
-# Set the password in the shell, never in Git. Only the loopback interface is exposed.
+#   docker compose --env-file .env -f infra/compose/postgres.yaml up -d --wait
+# Set WWDM_PG_PASSWORD in .env or the shell, never in Git. Only the loopback interface
+# is exposed. The network is the one of SeaweedFS and pipeline.yaml.
 #
 # db/serving.sql runs once, when the volume is empty. On an existing volume call
 # services.serving.install. Its roles cannot log in: grant wwdm_simulation, and
@@ -16,6 +17,7 @@ services:
     cpus: 1
     ports:
       - "127.0.0.1:5432:5432"
+    networks: [raw]
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ../../db/serving.sql:/docker-entrypoint-initdb.d/serving.sql:ro
@@ -30,6 +32,11 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+
+networks:
+  raw:
+    name: ${WWDM_NETWORK:-wwdm-raw}
+    external: true
 
 volumes:
   postgres-data:

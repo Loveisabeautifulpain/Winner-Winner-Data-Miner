@@ -35,6 +35,23 @@ docker compose --env-file .env -f infra/compose/seaweedfs.yaml up -d --wait
 docker compose --env-file .env -f infra/compose/collector.yaml build
 ```
 
+## Từ S3 đến dashboard
+
+Đặt `WWDM_PG_PASSWORD` trong `.env`. Cần image `wwdm-integration` từ [Docker Compose](#docker-compose-cho-python-và-spark). Chạy từ root sau khi collector đã ghi Bronze:
+
+```bash
+export WWDM_UID="$(id -u)" WWDM_GID="$(id -g)"
+mkdir -p "$HOME/wwdm-collection/work"
+pipeline=(docker compose --env-file .env -f infra/compose/pipeline.yaml run --rm)
+docker compose --env-file .env -f infra/compose/postgres.yaml up -d --wait
+
+"${pipeline[@]}" pipeline build --limit 20      # bỏ --limit để chạy toàn bộ
+"${pipeline[@]}" pipeline publish --batch b1-... # ID do build in ra, dùng ID cũ để rollback
+"${pipeline[@]}" --service-ports pipeline dashboard # http://127.0.0.1:8501
+```
+
+`build` ghi Silver và Gold vào `lake/{batch_id}/` của bucket. `publish` kiểm SHA-256 rồi nạp PostgreSQL.
+
 ## Khởi động
 
 1. Đọc [quyết định kiến trúc](docs/architecture/decisions.md) và [hướng dẫn collector](services/collector.md).

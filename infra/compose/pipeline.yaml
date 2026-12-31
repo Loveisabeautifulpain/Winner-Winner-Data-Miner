@@ -1,0 +1,58 @@
+# Batch pipeline on collected data: S3 Bronze -> S3 Silver and Gold -> PostgreSQL.
+#   docker compose --env-file .env -f infra/compose/pipeline.yaml run --rm pipeline build
+# Uses the image of the service integration in compose.yaml, which has no network
+# because it runs the tests. Commands: infra/compose/pipeline.py.
+name: wwdm-pipeline
+
+services:
+  pipeline:
+    image: wwdm-integration
+    pull_policy: never
+    init: true
+    user: "${WWDM_UID:-1000}:${WWDM_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 2
+    mem_limit: 4g
+    networks: [raw]
+    entrypoint: ["python", "-B", "-m", "infra.compose.pipeline"]
+    # Only published by "run --service-ports", for the command dashboard.
+    ports:
+      - "127.0.0.1:8501:8501"
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=256m,mode=1777
+    environment:
+      WWDM_STORAGE_BACKEND: ${WWDM_STORAGE_BACKEND:-s3}
+      WWDM_S3_ENDPOINT: ${WWDM_S3_ENDPOINT:-http://seaweedfs:8333}
+      WWDM_S3_REGION: ${WWDM_S3_REGION:-us-east-1}
+      WWDM_S3_BUCKET: ${WWDM_S3_BUCKET:-wwdm-raw}
+      WWDM_S3_ACCESS_KEY: ${WWDM_S3_ACCESS_KEY:-}
+      WWDM_S3_SECRET_KEY: ${WWDM_S3_SECRET_KEY:-}
+      WWDM_PG_DSN: postgresql://wwdm:${WWDM_PG_PASSWORD:-}@postgres:5432/wwdm
+      PYSPARK_SUBMIT_ARGS: >-
+        --master local[2] --driver-memory 2g --conf spark.ui.enabled=false
+        --conf spark.sql.warehouse.dir=/tmp/warehouse pyspark-shell
+    volumes:
+      - ../../pipelines:/work/pipelines:ro
+      - ../../services/serving:/work/services/serving:ro
+      - ../../apps/dashboard:/work/apps/dashboard:ro
+      - ../../db:/work/db:ro
+      - .:/work/infra/compose:ro
+      # Bronze of the filesystem backend.
+      - type: bind
+        source: ${WWDM_COLLECTOR_PATH:?set WWDM_COLLECTOR_PATH}
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${WWDM_WORK_PATH:-${HOME}/wwdm-collection/work}
+        target: /scratch
+        bind:
+          create_host_path: false
+
+networks:
+  raw:
+    name: ${WWDM_NETWORK:-wwdm-raw}
+    external: true

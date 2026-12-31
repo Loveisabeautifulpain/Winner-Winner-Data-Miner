@@ -1,4 +1,8 @@
-"""Read-only access to Bronze pairs written by internal/storage/storage.go."""
+"""Read-only access to the Bronze pairs of the collector.
+
+They are files below a data root, or S3 objects with the same names if
+WWDM_STORAGE_BACKEND=s3. data_root is not used then.
+"""
 
 import hashlib
 import os
@@ -7,6 +11,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
+from pipelines import storage
 from pipelines.normalize.contract import PairError
 from pipelines.normalize.values import parse_instant, parse_json
 
@@ -43,6 +48,8 @@ def list_keys(data_root):
 
     A symlink below the data root counts as one unsafe name and is not opened.
     """
+    if storage.uses_s3():
+        return _list_objects()
     keys = []
     unsafe = 0
     root = Path(data_root)
@@ -68,6 +75,20 @@ def list_keys(data_root):
                 keys.append((shard.name, path.stem))
             else:
                 unsafe += 1
+    return sorted(keys), unsafe
+
+
+def _list_objects():
+    keys = []
+    unsafe = 0
+    for name in storage.names("bronze/manifests"):
+        if not name.endswith(".json"):
+            continue
+        shard, _, match_id = name[:-len(".json")].partition("/")
+        if safe_component(shard) and safe_component(match_id):
+            keys.append((shard, match_id))
+        else:
+            unsafe += 1
     return sorted(keys), unsafe
 
 
@@ -130,7 +151,16 @@ def load_pair(data_root, shard, match_id):
 
 
 def _read(data_root, kind, shard, match_id, stage):
-    """Read a regular file without following symlinks below the data root."""
+    """Read a regular file without following symlinks below the data root.
+
+    With S3 a failed request raises StorageError, which ends the run. It must not
+    look like a bad pair, because those are left out of Silver.
+    """
+    if storage.uses_s3():
+        data = storage.read(bronze_path(kind, shard, match_id))
+        if data is None:
+            raise PairError(stage, stage + "_missing")
+        return data
     path = Path(data_root)
     try:
         for part in ("bronze", kind, shard):

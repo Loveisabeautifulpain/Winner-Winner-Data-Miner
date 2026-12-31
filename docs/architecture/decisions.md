@@ -15,6 +15,10 @@
 
 Chủ dự án chọn chia sẻ raw giữa các môi trường qua S3. Mở rộng ADR 004 và 010 cho `collect` Steam. Dùng AWS SDK for Go v2 với SeaweedFS single-node hoặc endpoint S3 khác. Giữ filesystem cho chạy cục bộ và giải đấu. Một tiến trình ghi mỗi bucket, manifest ghi cuối. Silver và Gold giữ nguyên. Đây là cấu hình một máy, cần sao lưu riêng nếu ổ đĩa hỏng.
 
+## 31/12/2026 · ADR 013 · Silver và Gold trên S3
+
+Chủ dự án chọn S3 làm nơi giữ cả ba lớp. Thay câu "Silver và Gold giữ nguyên" của ADR 012. Normalize và Spark đọc Bronze từ S3 theo `WWDM_STORAGE_BACKEND`. Spark ghi và kiểm batch trên đĩa tạm, rồi tải lên `lake/{batch_id}/` trong cùng bucket, `manifest.json` ghi cuối. PostgreSQL phục vụ dashboard và nạp lại được từ batch. Quy tắc một tiến trình ghi áp dụng cho từng thư mục: collector ghi `bronze/`, pipeline ghi `lake/`. Batch cũ không tự xóa. Schema, công thức và test offline giữ nguyên.
+
 ## Quy tắc thay đổi
 
 Giao TASK-001 theo baseline chỉ áp dụng lựa chọn liên quan cho task đó. Tech Lead ghi trạng thái, ngày, chủ quyết định, căn cứ, hệ quả và ADR thay thế khi có thay đổi. Không suy diễn việc phê duyệt các phase khác. Chốt phiên bản Go trong go.mod theo toolchain chạy được và ghi trong PR. Python, Spark, Java phải được kiểm tra tương thích và pin trước benchmark.
